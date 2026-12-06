@@ -99,10 +99,10 @@ describe("kind picker", () => {
 describe("what a kind adds to the room", () => {
   const has = (tag: string) => el.querySelector(tag) !== null;
 
-  it("PICK-08: point voting: the ballot, nothing else", () => {
+  it("PICK-08: point voting: its optional ticket link and the ballot", () => {
     render();
     expect(has("app-ballot")).toBe(true);
-    expect(has("app-kind-settings")).toBe(false);
+    expect(has("app-kind-settings")).toBe(true);
     expect(has("app-option-results")).toBe(false);
   });
 

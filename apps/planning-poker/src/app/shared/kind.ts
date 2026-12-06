@@ -841,7 +841,7 @@ export function resolveKind(
  * - `reserved`: its id is one of the reserved ids (the built-in kinds').
  * - `prefix`: its id starts with CUSTOM_KIND_PREFIX.
  * - `taken`: an earlier kind of the list has its id.
- * - `missing`: `next[rule]` names `id`, which no kind of the set has.
+ * - `missing`: `next[rule]` names `id`, which no kind of the set (nor of `builtIn`) has.
  * - `chain`: its `next` rules chain more than KIND_LIMITS.depth kinds, or loop.
  */
 export type KindSetFinding =
@@ -864,6 +864,7 @@ export type KindSetFinding =
 export function checkKindSet(
   kinds: readonly KindDef[],
   reserved: readonly string[],
+  builtIn: readonly KindDef[] = [],
 ): KindSetFinding[] {
   const findings: KindSetFinding[] = [];
   const set = new Map<string, KindDef>();
@@ -873,7 +874,8 @@ export function checkKindSet(
     else if (set.has(kind.id)) findings.push({ index, problem: "taken" });
     else set.set(kind.id, kind);
   });
-  const find = (id: string): KindDef | undefined => set.get(id);
+  const find = (id: string): KindDef | undefined =>
+    set.get(id) ?? builtIn.find((kind) => kind.id === id);
   kinds.forEach((kind, index) => {
     if (set.get(kind.id) !== kind) return;
     let missing = false;

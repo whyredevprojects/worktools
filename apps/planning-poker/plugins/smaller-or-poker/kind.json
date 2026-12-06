@@ -9,5 +9,5 @@
   "results": { "layout": "per-person", "stat": "none" },
   "closeWhen": "all-answered",
   "record": false,
-  "next": [{ "when": { "all": "lt5" }, "kind": "smaller-than-5" }, { "kind": "planning-poker-100" }]
+  "next": [{ "when": { "all": "lt5" }, "kind": "smaller-than-5" }, { "kind": "points" }]
 }

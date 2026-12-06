@@ -3,6 +3,7 @@
 // they stay out of the initial bundle.
 import { type ResolvedKind, resolveKind } from "../shared/kind";
 import { DISABLED_KINDS } from "../shared/kind-room";
+import { CORE_MANIFESTS } from "./core";
 
 let loading: Promise<readonly ResolvedKind[]> | undefined;
 
@@ -10,8 +11,9 @@ let loading: Promise<readonly ResolvedKind[]> | undefined;
 export function loadPluginKinds(): Promise<readonly ResolvedKind[]> {
   loading ??= import("./plugins.generated").then(({ PLUGIN_KINDS }) => {
     const live = PLUGIN_KINDS.filter((kind) => !DISABLED_KINDS.includes(kind.id));
-    // A kind that leads on to a switched-off one goes with it
-    return live.flatMap((kind) => resolveKind(kind, (id) => live.find((k) => k.id === id)) ?? []);
+    // A kind that leads on to a switched-off one goes with it; `next` may also name a core kind
+    const find = (id: string) => [...live, ...CORE_MANIFESTS].find((k) => k.id === id);
+    return live.flatMap((kind) => resolveKind(kind, find) ?? []);
   });
   return loading;
 }

@@ -62,11 +62,13 @@ function readManifest(path: string, name: string, found = problems): KindDef | n
 }
 
 // The built-in kinds are manifests too. A plugin can't take their ids.
-const reserved: string[] = [];
+// A plugin's `next` may lead to one of them.
+const builtIn: KindDef[] = [];
 for (const file of readdirSync(coreDir).sort()) {
   const kind = readManifest(join(coreDir, file), `src/app/kinds/core/${file}`);
-  if (kind) reserved.push(kind.id);
+  if (kind) builtIn.push(kind);
 }
+const reserved = builtIn.map((kind) => kind.id);
 
 // Each folder's problems, in folder order; the set rules below add theirs to the same lists.
 const entries: { entry: string; problems: string[] }[] = [];
@@ -98,6 +100,7 @@ for (const entry of existsSync(pluginsDir) ? readdirSync(pluginsDir).sort() : []
 const findings = checkKindSet(
   candidates.map((c) => c.kind),
   reserved,
+  builtIn,
 );
 const refused = new Set<number>();
 for (const finding of findings) {
@@ -123,7 +126,7 @@ for (const finding of findings) {
   const id = candidates[finding.index]?.kind.id;
   if (finding.problem === "missing") {
     problems.push(
-      `plugins/${id}/kind.json: "next" names "${finding.id}", which is not a plugin kind`,
+      `plugins/${id}/kind.json: "next" names "${finding.id}", which is not a plugin or built-in kind`,
     );
   } else if (finding.problem === "chain") {
     problems.push(

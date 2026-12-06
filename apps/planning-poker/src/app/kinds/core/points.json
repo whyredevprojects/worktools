@@ -3,6 +3,15 @@
   "id": "points",
   "title": "Point voting",
   "prompt": "",
+  "settings": [
+    {
+      "key": "ticket",
+      "label": "Ticket URL",
+      "type": "url",
+      "optional": true,
+      "placeholder": "https://…"
+    }
+  ],
   "options": [
     { "value": "0", "label": "0", "weight": 0 },
     { "value": "1", "label": "1", "weight": 1 },
