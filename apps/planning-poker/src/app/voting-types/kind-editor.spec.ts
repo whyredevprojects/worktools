@@ -51,7 +51,7 @@ beforeEach(() => {
   params = {};
   query = {};
   api = createTeamApiStub();
-  api.myKinds.mockResolvedValue({ kinds: [], canCreate: true, eligible: true });
+  api.myKinds.mockResolvedValue({ kinds: [], canCreate: true });
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
@@ -128,7 +128,7 @@ describe("KindEditorComponent", () => {
 
   it("KED-04a: the editor the route makes after the first save opens the Teams dialog", async () => {
     const created = dto(7, manifest("triage", "Triage"));
-    api.myKinds.mockResolvedValue({ kinds: [created], canCreate: true, eligible: true });
+    api.myKinds.mockResolvedValue({ kinds: [created], canCreate: true });
     params = { kindId: created.id };
     history.replaceState({ teams: true }, "");
     try {
@@ -158,7 +158,7 @@ describe("KindEditorComponent", () => {
       { id: "t2", name: "Ops" },
     ]);
     params = { kindId: saved.id };
-    api.myKinds.mockResolvedValue({ kinds: [saved], canCreate: true, eligible: true });
+    api.myKinds.mockResolvedValue({ kinds: [saved], canCreate: true });
     const c = await setup();
     expect(c.saved()).toEqual(saved);
     expect(c.dirty()).toBe(false);
@@ -179,7 +179,7 @@ describe("KindEditorComponent", () => {
   it("KED-08: Duplicate starts from a copy with -copy added to a taken id", async () => {
     const saved = dto(3, manifest("triage", "Triage"));
     query = { from: saved.id };
-    api.myKinds.mockResolvedValue({ kinds: [saved], canCreate: true, eligible: true });
+    api.myKinds.mockResolvedValue({ kinds: [saved], canCreate: true });
     const c = await setup();
     expect(JSON.parse(c.text()).id).toBe("triage-copy");
     expect(c.check().state).toBe("valid");

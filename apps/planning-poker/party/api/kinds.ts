@@ -58,12 +58,6 @@ const personLimit = () =>
     KIND_ERROR_CODES.kindLimit,
     `You have ${LIMITS.kindsPerPerson} voting types. Delete one to add another.`,
   );
-const notEligible = () =>
-  new HttpError(
-    403,
-    KIND_ERROR_CODES.notEligible,
-    "Creating voting types needs an owner or admin role in a team",
-  );
 
 // --- Reading rows ---
 
@@ -170,26 +164,14 @@ async function oneOfMine(c: Ctx, kindId: string): Promise<CustomKindDto> {
 export const kindRoutes = new Hono<AppEnv>()
   .use(requireUser)
   .get("/", async (c) => {
-    const userId = c.var.user.id;
-    const [{ dto }, eligible] = await Promise.all([
-      myKinds(c),
-      kinds.isManagerAnywhere(c.env.DB, userId),
-    ]);
-    return c.json<MyKindsDto>({
-      kinds: dto,
-      canCreate: eligible && dto.length < LIMITS.kindsPerPerson,
-      eligible,
-    });
+    const { dto } = await myKinds(c);
+    return c.json<MyKindsDto>({ kinds: dto, canCreate: dto.length < LIMITS.kindsPerPerson });
   })
   .post("/", async (c) => {
     const { DB } = c.env;
     const userId = c.var.user.id;
     const manifest = await manifestBody(c);
-    const [rows, eligible] = await Promise.all([
-      kinds.kindsOf(DB, userId),
-      kinds.isManagerAnywhere(DB, userId),
-    ]);
-    if (!eligible) throw notEligible();
+    const rows = await kinds.kindsOf(DB, userId);
     if (rows.length >= LIMITS.kindsPerPerson) throw personLimit();
     const id = newKindId();
     const now = Date.now();
@@ -207,7 +189,6 @@ export const kindRoutes = new Hono<AppEnv>()
       },
       LIMITS.kindsPerPerson,
     );
-    if (failed === "not_eligible") throw notEligible();
     if (failed === "kind_limit") throw personLimit();
     if (failed === "id_taken")
       throw idTaken([`"id": you already have a voting type with the id "${kind.id}"`]);

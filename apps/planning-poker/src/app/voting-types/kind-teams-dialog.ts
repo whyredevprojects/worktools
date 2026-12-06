@@ -31,7 +31,10 @@ import { type CustomKindDto, canManage, type TeamSummaryDto } from "../shared/te
         } @else if (teams() === null) {
           <wa-spinner></wa-spinner>
         } @else if (rows().length === 0) {
-          <p>You're not the owner or an admin of a team right now.</p>
+          <p>
+            You can use it in your quick rooms. Turning it on for a team needs an owner or admin
+            there.
+          </p>
         } @else {
           @for (row of rows(); track row.team.id) {
             <div class="row">

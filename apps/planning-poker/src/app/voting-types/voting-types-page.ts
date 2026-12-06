@@ -30,17 +30,15 @@ const listOf = (names: readonly string[]): string =>
       <a routerLink="/" class="back">← Your teams</a>
       <header class="wa-split">
         <h1>My voting types</h1>
-        @if (data()?.eligible) {
-          <wa-button
-            variant="brand"
-            [disabled]="!data()?.canCreate"
-            [attr.title]="data()?.canCreate ? null : 'Delete a voting type to add another'"
-            routerLink="/voting-types/new"
-          >
-            <wa-icon slot="start" name="plus"></wa-icon>
-            New voting type
-          </wa-button>
-        }
+        <wa-button
+          variant="brand"
+          [disabled]="!data()?.canCreate"
+          [attr.title]="data()?.canCreate ? null : 'Delete a voting type to add another'"
+          routerLink="/voting-types/new"
+        >
+          <wa-icon slot="start" name="plus"></wa-icon>
+          New voting type
+        </wa-button>
       </header>
       @if (loadError(); as message) {
         <wa-callout variant="danger" role="alert">
@@ -51,12 +49,6 @@ const listOf = (names: readonly string[]): string =>
       } @else if (data(); as d) {
         @if (d.kinds.length > 0) {
           <p class="meta">{{ d.kinds.length }} of {{ limit }} · only you can edit these</p>
-          @if (!d.eligible) {
-            <p class="meta">
-              Creating voting types needs an owner or admin role in a team. You can still edit and
-              delete these.
-            </p>
-          }
           <ul class="kinds">
             @for (k of d.kinds; track k.id) {
               <li class="kind">
@@ -97,17 +89,11 @@ const listOf = (names: readonly string[]): string =>
               </li>
             }
           </ul>
-        } @else if (d.eligible) {
+        } @else {
           <p>
             A voting type is what a room votes with: a deck, a poll, a yes/no question. Save your
             own here and turn them on for your teams.
           </p>
-        } @else {
-          <p>
-            Voting types are created by team owners and admins. Create a team, or ask your team's
-            owner to make you an admin.
-          </p>
-          <a routerLink="/">Your teams</a>
         }
         @if (message(); as text) {
           <p class="meta" role="status">{{ text }}</p>
