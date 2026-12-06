@@ -106,6 +106,18 @@ describe("helpers", () => {
     expect(formatText('{"a":1}')).toBe('{\n  "a": 1\n}');
     expect(formatText("{ nope")).toBe("{ nope");
     expect(sizeLine('{"a":1}')).toBe("0.0 of 4 KB");
+    expect(sizeLine("{ nope")).toBe("0.0 of 4 KB");
+  });
+
+  it("EDIT-11b: a game counts its minified JSON against 32 KB", () => {
+    const game = { id: "quest", script: { scenes: [] }, prompt: "x".repeat(2000) };
+    const minified = new TextEncoder().encode(JSON.stringify(game)).length;
+    expect(sizeLine(JSON.stringify(game, null, 8))).toBe(
+      `${(minified / 1024).toFixed(1)} of 32 KB`,
+    );
+    const { script: _, ...plain } = game;
+    const canonical = new TextEncoder().encode(JSON.stringify(plain, null, 2)).length;
+    expect(sizeLine(JSON.stringify(plain))).toBe(`${(canonical / 1024).toFixed(1)} of 4 KB`);
   });
 
   it("EDIT-12: a copy gets -copy on an id that is reserved or taken", () => {

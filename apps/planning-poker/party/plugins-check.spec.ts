@@ -90,7 +90,7 @@ describe("check-plugins.ts", () => {
     ["text that isn't JSON", "{ schema: 1 }", "not valid JSON"],
     ["JSON that isn't a kind", [], "the kind must be an object"],
     ["a kind with another id than its folder", { ...KIND, id: "vibe" }, '"id" must be "mood"'],
-    ["a key the schema doesn't know", { ...KIND, script: "alert(1)" }, 'unknown key "script"'],
+    ["a key the schema doesn't know", { ...KIND, onLoad: "alert(1)" }, 'unknown key "onLoad"'],
     ["a schema from the future", { ...KIND, schema: 2 }, '"schema" must be 1'],
     ["a manifest over 4 kB", { ...KIND, prompt: "x".repeat(4096) }, "the limit is 4096"],
     ["bytes that aren't UTF-8", Uint8Array.of(0x22, 0xff, 0x22), "not valid JSON"],
@@ -169,6 +169,52 @@ describe("check-plugins.ts limits", () => {
     const { ok, out } = run(dir);
     expect(out).toContain("plugins/mood/kind.json: 4097 bytes; the limit is 4096");
     expect(ok).toBe(false);
+  });
+
+  it("PLUG-12b: a game (script with scenes) is measured minified, up to 32 KiB", () => {
+    const limit = 32 * 1024;
+    const options = Array.from({ length: 24 }, (_, i) => ({
+      value: `o${i}`.padEnd(40, "v"),
+      label: "L".repeat(40),
+    }));
+    /** `n` scenes with prompts of `prompt` characters, as minified JSON. */
+    const game = (n: number, prompt: number): string =>
+      JSON.stringify({
+        ...KIND,
+        prompt: "",
+        closeWhen: "all-answered",
+        script: {
+          scenes: Array.from({ length: n }, (_, i) => ({
+            ...KIND,
+            id: `s${i}`,
+            prompt: "x".repeat(prompt),
+            options,
+          })),
+          rules: [{ goto: "s0" }],
+        },
+      });
+    let n = 1;
+    while (game(n + 1, 0).length <= limit) n++;
+    // Each prompt character adds n bytes; the root's prompt takes the rest
+    const fill = Math.floor((limit - game(n, 0).length) / n);
+    const rest = limit - game(n, fill).length;
+    expect(fill).toBeLessThanOrEqual(300);
+    /** Exactly `limit + extra` bytes minified, much more on disk (spaces after the brace). */
+    const file = (extra: number) =>
+      `{${" ".repeat(20_000)}${game(n, fill)
+        .slice(1)
+        .replace('"prompt":""', `"prompt":"${"y".repeat(rest + extra)}"`)}`;
+    put("mood/kind.json", file(0));
+    const { ok, out } = run(dir);
+    expect(out).toMatch(/^Plugin kinds: 1 OK/);
+    expect(ok).toBe(true);
+    put("mood/kind.json", file(1));
+    expect(run(dir).out).toContain(
+      "plugins/mood/kind.json: 32769 bytes minified; the limit for a game is 32768",
+    );
+    // Not a game: the file's 4 KiB, as before
+    put("mood/kind.json", `{${" ".repeat(5000)}${JSON.stringify(KIND).slice(1)}`);
+    expect(run(dir).out).toMatch(/plugins\/mood\/kind.json: \d+ bytes; the limit is 4096/);
   });
 
   it("PLUG-13: exactly 24 kinds pass", () => {

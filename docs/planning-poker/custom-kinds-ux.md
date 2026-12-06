@@ -376,8 +376,10 @@ A `next` rule names another of the creator's own types by manifest id. Stages ar
 | At least one type on        | 1                            | In the turn-off and delete statements. 409 `last_kind`.                                                        |
 | Size of one manifest        | `KIND_LIMITS.bytes` (4096)   | On the canonical text (two-space indent), which is what Copy JSON gives.                                       |
 | Size with stages inlined    | 16 KiB                       | On save and on read. Bounds what goes into a room doc.                                                         |
-| Request body                | 32 KiB                       | Before parsing. 413 `too_large`.                                                                               |
+| Request body                | 48 KiB                       | Before parsing. 413 `too_large`.                                                                               |
 | Everything in `KIND_LIMITS` | unchanged                    | By `checkManifest`.                                                                                            |
+
+A saved type may also be a game (a kind with `script.scenes`, `scripted-kinds.md`). A game is measured on its minified JSON against `KIND_LIMITS.gameBytes` (32 KiB) instead of the 4096-byte manifest cap, and that same 32 KiB bounds it in place of the inlined-size cap; the request body cap is 48 KiB so a full game fits. It still takes one saved-type slot.
 
 Types that need fixing count toward both caps. The two new caps live in `LIMITS` (`team-api.ts`), not in `KIND_LIMITS`, whose entries the skill's Limits table must list (`SKILL-05`).
 

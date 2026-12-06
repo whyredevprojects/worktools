@@ -19,14 +19,23 @@ import {
   ROUND_KEY,
   type RoundResult,
   revealedResult,
+  roomKind,
   roundEntry,
   roundId,
+  SCRIPT_KEY,
   SETTINGS_KEY,
   STAGE_KEY,
   TIMER_END_KEY,
   TIMER_PAUSED_KEY,
   TIMER_STATE_KEY,
 } from "../src/app/shared/kind-room";
+import {
+  initialScriptState,
+  isGame,
+  parseScriptState,
+  runScript,
+  type ScriptState,
+} from "../src/app/shared/kind-script";
 import {
   type HistoryEntry,
   isRecord,
@@ -68,9 +77,11 @@ type CloseCause = "auto" | "timer" | { kind: string; round: string };
 //
 // The DO closes every round (`closeRound`), of every kind: when a client asks (Reveal, a `close`
 // message tagged with the round's id), for a kind with `closeWhen` (shared/kind.ts) once the
-// round's voters have answered as the kind says, and for a kind with a `timer` when the countdown
-// a client started runs out (a DO alarm). It records the round, freezes its result and reveals
-// it, or moves the room on to the kind its `next` rules lead to (never on Reveal).
+// round's voters have answered as the kind says, and for a kind with a `timer` when its countdown
+// runs out (a DO alarm; a client starts it, or the server itself for `timer.autostart`). It
+// records the round, freezes its result and reveals it, or moves the room on to the kind its
+// `next` rules lead to, or for a game the scene its script goes to (never on Reveal; see
+// docs/planning-poker/scripted-kinds.md).
 //
 // A round's voters: everyone connected (non-observers, by peerId, from server-side awareness),
 // everyone with a ballot in the round (one who left still counts with it), and anyone who
@@ -288,16 +299,31 @@ export class PlanningPoker extends YServer<Env> {
       this.closeRound("auto");
     }
     // A kind's countdown: close the round at its deadline (the alarm brings us back then)
-    const kind = this.playedKind();
+    let kind = this.playedKind();
     if (!kind || this.result() !== null) return;
-    const deadline = this.deadline(kind);
-    if (deadline === null) return;
-    if (Date.now() >= deadline) {
+    let deadline = this.deadline(kind);
+    if (deadline !== null && Date.now() >= deadline) {
       this.expire();
       await this.onSave();
-    } else if (this.armedDeadline !== deadline) {
-      await this.armAlarm(deadline);
+      // The close may have moved the room on to a kind whose countdown starts on its own
+      kind = this.playedKind();
+      if (!kind || this.result() !== null) return;
+      deadline = this.deadline(kind);
     }
+    deadline ??= this.autostart(kind);
+    // The server's own writes don't come back here, so arm for whatever it started too
+    if (deadline !== null && this.armedDeadline !== deadline) await this.armAlarm(deadline);
+  }
+
+  /**
+   * Starts the countdown of a round of `kind` with `timer.autostart` (being voted on, none
+   * running) once a player is connected. Returns its deadline, or null when it didn't start.
+   */
+  private autostart(kind: ResolvedKind): number | null {
+    if (!kind.timer?.autostart || this.connected().players.size === 0) return null;
+    const { seconds } = kind.timer;
+    this.transact(() => this.startTimer(seconds));
+    return this.deadline(kind);
   }
 
   /** The running countdown of a round of `kind` (server clock), if any. */
@@ -329,14 +355,17 @@ export class PlanningPoker extends YServer<Env> {
    * - a request (Reveal): only for the kind and round the client saw, once its form is filled in.
    * Whoever of the voters hasn't answered counts as the kind's `defaultValue`. The round is
    * recorded, then (on its own or at its deadline only) the room moves on to the kind its `next`
-   * rules lead to; otherwise its result is frozen (`RESULT_KEY`) and it is revealed. Reveal shows
-   * the stage being played as it is: it never follows `next`.
+   * rules lead to, or for a game runs the scene's script (writing `SCRIPT_KEY`) and moves to the
+   * scene it goes to; otherwise its result is frozen (`RESULT_KEY`) and it is revealed. Reveal
+   * shows the stage being played as it is: it never follows `next` or runs a script.
    */
   private closeRound(cause: CloseCause): void {
     if (this.result() !== null) return;
     const kind = this.playedKind() ?? DEFAULT_KIND;
     const round = roundId(this.session.get(ROUND_KEY));
     if (typeof cause === "object" && (cause.kind !== kind.id || cause.round !== round)) return;
+    // A game's scene with rules moves on by itself: a Reveal would end the game for everyone
+    if (typeof cause === "object" && kind.script?.rules?.length && this.game()) return;
     if (cause === "auto") {
       if (!kind.closeWhen) return;
       // A countdown kind's round can't close before it starts (its ballot is locked till then)
@@ -385,7 +414,21 @@ export class PlanningPoker extends YServer<Env> {
     }
     Object.assign(players, Object.fromEntries(present));
 
-    const next = typeof cause === "object" ? null : nextKind(kind, Object.values(ballots));
+    // A game's scene runs its script instead of `next` (scenes have none); Reveal runs neither
+    const game = typeof cause === "object" ? null : this.game();
+    let script: ScriptState | null = null;
+    let next: ResolvedKind | null = null;
+    if (game) {
+      ({ state: script, next } = runScript(
+        game,
+        kind,
+        this.scriptState(game),
+        Object.values(ballots),
+        (n) => this.rng(n),
+      ));
+    } else if (typeof cause !== "object") {
+      next = nextKind(kind, Object.values(ballots));
+    }
     this.transact(() => {
       if (kind.record !== false) {
         const story = this.sessionString("storyName");
@@ -395,6 +438,7 @@ export class PlanningPoker extends YServer<Env> {
         };
         this.document.getArray<HistoryEntry>("history").insert(0, [entry]);
       }
+      if (script) this.session.set(SCRIPT_KEY, { vars: { ...script.vars }, steps: script.steps });
       if (next) {
         this.session.set(STAGE_KEY, next);
         // Settings both kinds have (same key) carry over
@@ -405,8 +449,32 @@ export class PlanningPoker extends YServer<Env> {
         const result: RoundResult = { round, votes: ballots };
         this.session.set(RESULT_KEY, result);
       }
-      this.clearTimer();
+      // A kind moved on to whose countdown starts on its own starts now (evaluate arms it)
+      if (next?.timer?.autostart) this.startTimer(next.timer.seconds);
+      else this.clearTimer();
     });
+  }
+
+  /** The picked kind, when it is a game (null for every other kind, or while scripts are off). */
+  private game(): ResolvedKind | null {
+    const picked = roomKind(this.session.get(KIND_KEY));
+    return picked && isGame(picked) ? picked : null;
+  }
+
+  /**
+   * The state the round being closed runs `game`'s script from: a fresh start while `stage` is
+   * unset (the root after a pick or New Round), else the stored one.
+   */
+  private scriptState(game: ResolvedKind): ScriptState {
+    const stage = this.session.get(STAGE_KEY);
+    return stage === undefined || stage === null
+      ? initialScriptState(game)
+      : parseScriptState(game, this.session.get(SCRIPT_KEY));
+  }
+
+  /** A roll: a whole number from 1 to n (`randomInt`). Tests replace it. */
+  private rng(n: number): number {
+    return randomInt(n);
   }
 
   // --- Helpers ---
@@ -430,6 +498,13 @@ export class PlanningPoker extends YServer<Env> {
    */
   private playedKind(): ResolvedKind | null {
     return playedKind(this.session.get(KIND_KEY), this.session.get(STAGE_KEY));
+  }
+
+  /** Starts a kind's countdown of `seconds` now (server clock). Inside a transaction. */
+  private startTimer(seconds: number): void {
+    this.session.set(TIMER_STATE_KEY, "running");
+    this.session.set(TIMER_END_KEY, Date.now() + seconds * 1000);
+    this.session.set(TIMER_PAUSED_KEY, 0);
   }
 
   private clearTimer(): void {
@@ -476,6 +551,21 @@ export class PlanningPoker extends YServer<Env> {
   private sendTime(conn: Connection): void {
     const msg: ServerMessage = { type: "time", now: Date.now() };
     this.sendCustomMessage(conn, JSON.stringify(msg));
+  }
+}
+
+/**
+ * A uniform whole number from 1 to `n` (1 ≤ n ≤ 2^32) from `crypto.getRandomValues`, without
+ * modulo bias: draws that fall in the last, partial block of `n` values are drawn again.
+ */
+export function randomInt(n: number): number {
+  const range = 2 ** 32;
+  const limit = range - (range % n);
+  const buf = new Uint32Array(1);
+  for (;;) {
+    crypto.getRandomValues(buf);
+    const x = buf[0] ?? 0;
+    if (x < limit) return (x % n) + 1;
   }
 }
 

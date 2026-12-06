@@ -94,8 +94,11 @@ export const LIMITS = {
   kindsPerTeam: 12,
   /** A saved voting type with its stages inlined, as JSON bytes: bounds what a room doc holds. */
   kindResolvedBytes: 16 * 1024,
-  /** The body of a request that saves a voting type, in bytes, checked before parsing. */
-  kindRequestBytes: 32 * 1024,
+  /**
+   * The body of a request that saves a voting type, in bytes, checked before parsing. Room for
+   * a game of KIND_LIMITS.gameBytes (minified) and then some.
+   */
+  kindRequestBytes: 48 * 1024,
 } as const;
 
 /**

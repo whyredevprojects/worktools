@@ -30,8 +30,10 @@ const problems: string[] = [];
 /** Reads a manifest; null (with the reasons in `found`) if it isn't a valid kind. */
 function readManifest(path: string, name: string, found = problems): KindDef | null {
   const bytes = readFileSync(path);
-  if (bytes.length > KIND_LIMITS.bytes) {
-    found.push(`${name}: ${bytes.length} bytes; the limit is ${KIND_LIMITS.bytes}`);
+  // A game (its `script` has `scenes`) is measured minified, against gameBytes: Biome
+  // pretty-prints the file. Past twice that, no file is read at all.
+  if (bytes.length > 2 * KIND_LIMITS.gameBytes) {
+    found.push(`${name}: ${bytes.length} bytes; far too big`);
     return null;
   }
   let raw: unknown;
@@ -39,6 +41,19 @@ function readManifest(path: string, name: string, found = problems): KindDef | n
     raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (err) {
     found.push(`${name}: not valid JSON (${err instanceof Error ? err.message : err})`);
+    return null;
+  }
+  const script = typeof raw === "object" && raw !== null ? Reflect.get(raw, "script") : undefined;
+  if (typeof script === "object" && script !== null && "scenes" in script) {
+    const minified = new TextEncoder().encode(JSON.stringify(raw)).length;
+    if (minified > KIND_LIMITS.gameBytes) {
+      found.push(
+        `${name}: ${minified} bytes minified; the limit for a game is ${KIND_LIMITS.gameBytes}`,
+      );
+      return null;
+    }
+  } else if (bytes.length > KIND_LIMITS.bytes) {
+    found.push(`${name}: ${bytes.length} bytes; the limit is ${KIND_LIMITS.bytes}`);
     return null;
   }
   const checked = checkManifest(raw);

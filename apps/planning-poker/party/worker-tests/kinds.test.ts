@@ -143,9 +143,10 @@ describe("my voting types", () => {
     expect((await owner.json<MyKindsDto>("GET", "/api/kinds")).canCreate).toBe(false);
   });
 
-  it("KIND-07: a request body over 32 KiB is refused before parsing", async () => {
+  it("KIND-07: a request body over LIMITS.kindRequestBytes is refused before parsing", async () => {
     const { owner } = await setup();
-    const res = await owner.request("POST", "/api/kinds", { manifest: "x".repeat(33_000) });
+    const manifest = "x".repeat(LIMITS.kindRequestBytes + 1000);
+    const res = await owner.request("POST", "/api/kinds", { manifest });
     expect(res.status).toBe(413);
   });
 

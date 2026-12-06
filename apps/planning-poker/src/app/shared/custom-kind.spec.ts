@@ -5,6 +5,7 @@ import {
   brokenBySave,
   canonicalText,
   checkCustomKind,
+  manifestSize,
   manifestTitle,
   type SavedKind,
   typesNaming,
@@ -199,6 +200,34 @@ describe("checkCustomKind, limits and stages", () => {
     expect(checkCustomKind(sized(KIND_LIMITS.bytes + 1), ID, 1, []).problems).toEqual([
       `the JSON is ${KIND_LIMITS.bytes + 1} bytes; the limit is ${KIND_LIMITS.bytes}`,
     ]);
+  });
+
+  it("CK-07c: a game is measured minified, up to gameBytes, also once resolved", () => {
+    const scene = sized(KIND_LIMITS.bytes);
+    const game = (scenes: number) =>
+      manifest("game", {
+        closeWhen: "all-answered",
+        script: {
+          vars: { n: 0 },
+          scenes: Array.from({ length: scenes }, (_, i) => ({ ...scene, id: `s${i}` })),
+          rules: [{ goto: "s0" }],
+        },
+      });
+    const minified = (m: unknown) => new TextEncoder().encode(JSON.stringify(asKind(m))).length;
+    const per = minified(game(2)) - minified(game(1));
+    const fits = game(Math.floor((KIND_LIMITS.gameBytes - minified(game(0 + 1)) + per) / per));
+    // More than a kind and kindResolvedBytes; pretty-printed even more than a game; but it fits
+    expect(manifestSize(asKind(fits))).toBe(minified(fits));
+    expect(minified(fits)).toBeGreaterThan(LIMITS.kindResolvedBytes);
+    expect(minified(fits)).toBeLessThanOrEqual(KIND_LIMITS.gameBytes);
+    expect(bytes(fits)).toBeGreaterThan(KIND_LIMITS.gameBytes);
+    expect(checkCustomKind(fits, ID, 1, []).problems).toBeNull();
+    const over = game(Math.ceil(KIND_LIMITS.gameBytes / per) + 1);
+    expect(checkCustomKind(over, ID, 1, []).problems).toEqual([
+      `the JSON is ${minified(over)} bytes; the limit is ${KIND_LIMITS.gameBytes}`,
+    ]);
+    // The save request carries the manifest as compact JSON
+    expect(KIND_LIMITS.gameBytes + '{"manifest":}'.length).toBeLessThan(LIMITS.kindRequestBytes);
   });
 
   it("CK-08: a type whose stages inline to more than a room may store is refused", () => {

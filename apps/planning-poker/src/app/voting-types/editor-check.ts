@@ -4,6 +4,8 @@ import {
   brokenBySave,
   canonicalText,
   checkCustomKind,
+  manifestBytes,
+  manifestSize,
   manifestTitle,
   RESERVED_KIND_IDS,
   type SavedKind,
@@ -86,10 +88,22 @@ export function formatText(text: string): string {
   }
 }
 
-/** Its size as the limit counts it (canonical text), e.g. "1.1 of 4 KB". */
+/**
+ * Its size as the limit counts it, e.g. "1.1 of 4 KB": a game's minified JSON against 32 KB, any
+ * other kind's canonical text against 4 KB (`manifestSize`, `manifestBytes`). Text that doesn't
+ * parse counts as it is.
+ */
 export function sizeLine(text: string): string {
-  const bytes = new TextEncoder().encode(formatText(text)).length;
-  return `${(bytes / 1024).toFixed(1)} of ${KIND_LIMITS.bytes / 1024} KB`;
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(text);
+  } catch {
+    manifest = undefined;
+  }
+  const kind = typeof manifest === "object" && manifest !== null ? (manifest as KindDef) : null;
+  const size = kind ? manifestSize(kind) : new TextEncoder().encode(text).length;
+  const limit = kind ? manifestBytes(kind) : KIND_LIMITS.bytes;
+  return `${(size / 1024).toFixed(1)} of ${limit / 1024} KB`;
 }
 
 /**

@@ -116,6 +116,10 @@ that deploy because nobody used the app yet). Don't take it as precedent.
   changes. A merged plugin kind is live in every room at once; the kill switch is
   `DISABLED_KINDS` in `shared/kind-room.ts`. There is one voting path: point voting plays its
   manifest through the same runtime as every other kind, with no special cases.
+  A kind with `script.scenes` is a game (scripted kind): scenes, integer variables, dice and
+  `goto` rules, run by the server on close (`shared/kind-script.ts`: `runScript`, scene form,
+  script state); one manifest of up to 32 KiB minified (`KIND_LIMITS.gameBytes`); kill switch
+  `SCRIPTS_ENABLED` in `kind-room.ts` (design: `docs/planning-poker/scripted-kinds.md`).
   Spec: `docs/planning-poker/custom-kinds-ux.md` (repo root); plugin rules: `plugins/README.md`
   and `kind-skill/SKILL.md` (also copied into the build as `/kind-skill/SKILL.md`)
 - **What a room offers**: each team stores overrides in `team_kind_settings`: built-in types
@@ -156,6 +160,7 @@ that deploy because nobody used the app yet). Don't take it as precedent.
 | `party/worker-tests/`                  | API + gate tests in workerd, local D1, fake accounts service (`env.ACCOUNTS.devSignIn`)           |
 | `migrations/`                          | Planning Poker's own D1 schema (teams, members, invites, rooms, sessions, voting types)           |
 | `src/app/shared/kind.ts`               | The kind contract: manifest check, `resolveKind`, `parseKind`, `checkKindSet`, `KIND_LIMITS`      |
+| `src/app/shared/kind-script.ts`        | Scripted kinds (games): scene form, script state, `runScript` (pure; the server runs it on close) |
 | `src/app/shared/kind-room.ts`          | A kind in a room: Yjs keys, `DISABLED_KINDS`, `roomKind`, `playedKind`, history entries           |
 | `src/app/shared/custom-kind.ts`        | Check path for saved voting types (client editor + Worker): `checkCustomKind`, `brokenBySave`     |
 | `src/app/kinds/`                       | `core.ts` (`DEFAULT_KIND`: Point voting), `registry.ts`, `builtin.ts`, `plugins.generated.ts`     |
@@ -249,8 +254,9 @@ All room state lives in `RoomService` via Yjs maps:
   kind's `timer` reuses the first three, see below) and the kind keys of
   `shared/kind-room.ts`: `kind`
   (the picked kind, resolved; missing = the room never picked one and plays the default kind,
-  point voting; picking point voting stores it like any kind), `stage` (the `next` stage being played,
-  server-written), `settings` (the round's settings),
+  point voting; picking point voting stores it like any kind), `stage` (the `next` stage or game
+  scene being played, server-written), `script` (a game's `{ vars, steps }`, server-written;
+  `parseScriptState`), `settings` (the round's settings),
   `kindRev` (the picked saved type's `rev`; New Round takes a newer version, never an older one)
   Rooms written by older clients may also hold `phase`, `labs`, `mode`, `check` and `itemUrl`
   (removed features); nothing reads them
@@ -298,6 +304,9 @@ on to the next stage (a new round id). It closes a round once, whichever way it 
   left, reloaded or joined, so a reload or a brief drop of someone who disagreed or hadn't
   answered can't close the round.
 - A kind with a `timer` closes when its countdown runs out (its `next` rules apply too).
+- A game's scene runs its `script` on those two closes (never on Reveal): roll, first matching
+  rule, `set`s, then `goto` moves the room like a `next` stage, or the round is revealed.
+  New Round restarts at the root with fresh variables; `maxSteps` bounds `goto`s per run.
 
 Whoever of the voters hasn't answered counts as the kind's `defaultValue`, in the result and the
 history (the `votes` map isn't rewritten). A Reset (or New Round) that crosses a close writes a
@@ -307,7 +316,9 @@ A client starts a kind's countdown (`startKindTimer`): it writes `timerState: "r
 `timerEndTime` on the server's clock as the client estimates it (from the server's `time`
 messages); until then the ballot is locked (`ballotLocked`). The server arms its DO alarm for
 that deadline and, when it fires, closes the round; if nobody is connected it records nothing
-and clears the countdown. Reset, New Round and picking another kind clear it.
+and clears the countdown. Reset, New Round and picking another kind clear it. A `timer` with
+`autostart` is started by the server instead (on a move, and from `evaluate()` whenever the
+round is open, none runs and someone is connected), so nobody presses Start.
 The countdown isn't tamper-proof (clients are trusted to start it), and answers are hidden only
 in the UI (`votes` syncs to every client); that's fine.
 

@@ -20,7 +20,7 @@ import { optionText, promptOf } from "../../shared/kind";
     } @else {
       @if (room.kind().ballot === 'cards') {
         @if (prompt()) {
-          <p class="prompt">{{ prompt() }}</p>
+          <p class="prompt" [class.scene]="room.isGame()">{{ prompt() }}</p>
         }
         <div class="card-grid" [class.disabled]="closed()">
           @for (option of room.options(); track option.value) {
@@ -38,17 +38,20 @@ import { optionText, promptOf } from "../../shared/kind";
       } @else {
         <wa-radio-group
           orientation="vertical"
-          [attr.label]="prompt() || null"
+          [attr.label]="room.isGame() ? null : prompt() || null"
           [value]="selected()"
           [attr.disabled]="closed() ? '' : null"
           (change)="room.vote($any($event.target).value)"
         >
+          @if (room.isGame() && prompt()) {
+            <span slot="label" class="prompt scene">{{ prompt() }}</span>
+          }
           @for (option of room.options(); track option.value) {
             <wa-radio [value]="option.value">{{ text(option) }}</wa-radio>
           }
         </wa-radio-group>
       }
-      @if (room.ballotLocked()) {
+      @if (room.ballotLocked() && !room.kind().timer?.autostart) {
         <p class="hint" data-testid="ballot-locked">Voting opens when the timer starts.</p>
       }
       @if (defaultText(); as fallback) {
@@ -61,6 +64,16 @@ import { optionText, promptOf } from "../../shared/kind";
     .prompt {
       margin: 0 0 var(--wa-space-s);
       font-weight: 600;
+    }
+
+    /* A game's scene: a few sentences of story, read rather than scanned */
+    .prompt.scene {
+      display: block;
+      font-weight: var(--wa-font-weight-normal);
+      line-height: var(--wa-line-height-normal);
+      white-space: pre-line;
+      text-wrap: pretty;
+      max-width: 65ch;
     }
 
     /* A long word (a pasted URL) wraps instead of widening the page */
@@ -113,7 +126,10 @@ export class BallotComponent {
   readonly room = inject(RoomService);
   readonly text = optionText;
 
-  readonly prompt = computed(() => promptOf(this.room.kind(), this.room.settings()));
+  /** The prompt, its placeholders filled in from the settings and, in a game, its variables. */
+  readonly prompt = computed(() =>
+    promptOf(this.room.kind(), this.room.settings(), this.room.scriptVars()),
+  );
   /** Nobody can vote: the round is revealed, or its countdown hasn't started. */
   readonly closed = computed(() => this.room.phase() === "revealed" || this.room.ballotLocked());
   readonly selected = computed(() => this.room.ballots()[this.room.myPeerId()] ?? null);

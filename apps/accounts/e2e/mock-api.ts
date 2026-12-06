@@ -52,7 +52,8 @@ export function samplePasskeys(now: number = Date.now()): MockPasskey[] {
       id: "pk1",
       name: "iCloud Keychain",
       createdAt: now - 40 * DAY,
-      lastUsedAt: now - 2 * 60 * 60 * 1000,
+      // Two hours ago, but never before today's local midnight: the account page says "today"
+      lastUsedAt: Math.max(now - 2 * 60 * 60 * 1000, new Date(now).setHours(0, 0, 0, 0)),
       synced: true,
       credentialId: "Y3JlZC0x",
       userHandle: "aGFuZGxlLTE",

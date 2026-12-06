@@ -19,6 +19,7 @@ import { BallotComponent } from "./ballot/ballot";
 import { KindSettingsComponent } from "./kind-settings/kind-settings";
 import { OptionResultsComponent } from "./option-results/option-results";
 import { ParticipantsListComponent } from "./participants-list/participants-list";
+import { ScriptHudComponent } from "./script-hud/script-hud";
 import { SessionHeaderComponent } from "./session-header/session-header";
 import { TimerComponent } from "./timer/timer";
 import { VotingHistoryComponent } from "./voting-history/voting-history";
@@ -38,6 +39,7 @@ import { VotingHistoryComponent } from "./voting-history/voting-history";
     ActionBarComponent,
     VotingHistoryComponent,
     TimerComponent,
+    ScriptHudComponent,
   ],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
@@ -140,7 +142,15 @@ import { VotingHistoryComponent } from "./voting-history/voting-history";
             [stoppedAt]="room.kindDeadline() === null ? 0 : null"
             [maxSeconds]="timer.seconds"
           >
-            @if (room.ballotLocked()) {
+            @if (room.ballotLocked() && timer.autostart) {
+              <span slot="end" class="hint" data-testid="kind-timer-starting">{{
+                !room.canAskServer()
+                  ? 'Connecting…'
+                  : hasVoter()
+                    ? 'Starting…'
+                    : 'Starts when someone votes'
+              }}</span>
+            } @else if (room.ballotLocked()) {
               <div slot="end" class="wa-cluster wa-gap-s" style="align-items: center">
                 <span class="hint">{{ timerHint() }}</span>
                 <wa-button
@@ -162,6 +172,9 @@ import { VotingHistoryComponent } from "./voting-history/voting-history";
         <app-timer [isObserver]="room.isObserver()" />
       }
 
+      @if (room.isGame()) {
+        <app-script-hud />
+      }
       @if (room.kind().settings) {
         <app-kind-settings />
       }
@@ -344,6 +357,10 @@ export class RoomViewComponent {
     () => this.room.missingSettings().length === 0 && this.room.canAskServer(),
   );
 
+  /** Someone connected who votes: the server starts an `autostart` countdown only then. */
+  readonly hasVoter = computed(() =>
+    this.room.uniquePlayers().some((p) => !p.offline && !p.observer),
+  );
   readonly timerHint = computed(() => {
     const missing = this.room.missingSettings();
     if (missing.length > 0) return `Fill in ${missing.join(", ")} to start.`;

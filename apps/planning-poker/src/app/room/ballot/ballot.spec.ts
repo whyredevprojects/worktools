@@ -1,8 +1,17 @@
 import { type ComponentFixture, TestBed } from "@angular/core/testing";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CHECK, CHECK_SETTINGS, MOOD, POLL, POLL_SETTINGS, SIZE } from "../../../testing/kinds";
+import {
+  CHECK,
+  CHECK_SETTINGS,
+  GAME,
+  MOOD,
+  POLL,
+  POLL_SETTINGS,
+  SIZE,
+} from "../../../testing/kinds";
 import { createRoomServiceStub, type RoomServiceStub } from "../../../testing/room-service-stub";
 import { RoomService } from "../../services/room.service";
+import { sceneOf } from "../../shared/kind-script";
 import { BallotComponent } from "./ballot";
 
 let stub: RoomServiceStub;
@@ -155,6 +164,30 @@ describe("a kind with a timer", () => {
     stub.timerEndTime.set(Date.now() + 60_000);
     fixture.detectChanges();
     expect(group()?.hasAttribute("disabled")).toBe(false);
+    expect(el.querySelector("[data-testid=ballot-locked]")).toBeNull();
+  });
+});
+
+describe("a game", () => {
+  it("BALLOT-G1: the scene's prompt names the game's variables, as a paragraph of story", () => {
+    stub.kind.set(GAME);
+    stub.scriptVars.set({ hp: 2, gold: 7, roll: 3 });
+    render();
+    const prompt = el.querySelector("wa-radio-group > [slot=label]");
+    expect(text(prompt)).toBe("HP 2, gold 7. A door.");
+    expect(prompt?.classList.contains("scene")).toBe(true);
+    expect(group()?.hasAttribute("label")).toBe(false);
+    stub.scriptVars.set({ hp: 1, gold: 7, roll: 3 });
+    fixture.detectChanges();
+    expect(text(el.querySelector("wa-radio-group > [slot=label]"))).toBe("HP 1, gold 7. A door.");
+  });
+
+  it("BALLOT-G2: an autostart countdown: locked until it runs, without asking anyone to start it", () => {
+    const chest = sceneOf(GAME, "chest");
+    if (!chest) throw new Error("no chest");
+    stub.kind.set(chest);
+    render();
+    expect(group()?.hasAttribute("disabled")).toBe(true);
     expect(el.querySelector("[data-testid=ballot-locked]")).toBeNull();
   });
 });
