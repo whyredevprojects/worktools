@@ -84,23 +84,20 @@ describe("my voting types", () => {
     expect(row?.manifest_id).toBe("triage");
     expect(JSON.parse(row?.manifest ?? "")).toEqual(manifest());
     const mine = await owner.json<MyKindsDto>("GET", "/api/kinds");
-    expect(mine).toMatchObject({ canCreate: true, eligible: true });
+    expect(mine).toMatchObject({ canCreate: true });
     expect(mine.kinds.map((k) => k.id)).toEqual([saved.id]);
   });
 
-  it("KIND-03: an admin may save; a plain member and someone without a team may not", async () => {
-    const { admin, member } = await setup();
+  it("KIND-03: an admin and a plain member may save; the member can't turn it on", async () => {
+    const { owner, admin, member, t } = await setup();
     await save(admin, manifest());
-    const loner = await signUp();
-    for (const client of [member, loner]) {
-      const err = await client.error("POST", "/api/kinds", { manifest: manifest() }, 403);
-      expect(err.error.code).toBe("not_eligible");
-      expect(await client.json<MyKindsDto>("GET", "/api/kinds")).toEqual({
-        kinds: [],
-        canCreate: false,
-        eligible: false,
-      });
-    }
+    const k = await save(member, manifest());
+    const mine = await member.json<MyKindsDto>("GET", "/api/kinds");
+    expect(mine.canCreate).toBe(true);
+    expect(mine.kinds.map((x) => x.id)).toEqual([k.id]);
+    const err = await member.error("PUT", `${t}/kinds/${k.id}`, undefined, 403);
+    expect(err.error.code).toBe("forbidden");
+    expect(await teamList(owner, t)).toEqual([]);
   });
 
   it("KIND-04: a manifest that fails the check is 400 invalid_kind, with every problem", async () => {
@@ -239,15 +236,23 @@ describe("my voting types", () => {
     ]);
   });
 
-  it("KIND-14: losing every manager role keeps your types: edit and delete, not create", async () => {
+  it("KIND-14: losing every manager role changes nothing about your own types", async () => {
     const { owner, admin, t } = await setup();
     const saved = await save(admin, manifest());
     await owner.json("POST", `${t}/members/${admin.id}/remove-admin`);
     const mine = await admin.json<MyKindsDto>("GET", "/api/kinds");
-    expect(mine).toMatchObject({ canCreate: false, eligible: false });
+    expect(mine).toMatchObject({ canCreate: true });
     await admin.json("PUT", `/api/kinds/${saved.id}`, { manifest: manifest("x2") });
-    await admin.error("POST", "/api/kinds", { manifest: manifest("new") }, 403);
+    await save(admin, manifest("new"));
     await admin.json("DELETE", `/api/kinds/${saved.id}`, undefined, 204);
+  });
+
+  it("KIND-15: someone in no team saves one and sees it in their list", async () => {
+    const loner = await signUp();
+    const saved = await save(loner, manifest());
+    const mine = await loner.json<MyKindsDto>("GET", "/api/kinds");
+    expect(mine.canCreate).toBe(true);
+    expect(mine.kinds.map((k) => k.id)).toEqual([saved.id]);
   });
 });
 
@@ -595,7 +600,7 @@ describe("concurrent changes", () => {
     expect(await teamList(owner, t)).toEqual([]);
   });
 
-  it("KIND-31: creating after losing the last manager role changes nothing", async () => {
+  it("KIND-31: creating needs no manager role, only room under the limit", async () => {
     const { owner, admin, t } = await setup();
     await owner.json("POST", `${t}/members/${admin.id}/remove-admin`);
     const row = {
@@ -606,7 +611,9 @@ describe("concurrent changes", () => {
       created_at: 1,
       updated_at: 1,
     };
-    expect(await kindStore.createKind(env.DB, row, LIMITS.kindsPerPerson)).toBe("not_eligible");
+    expect(await kindStore.createKind(env.DB, row, LIMITS.kindsPerPerson)).toBeNull();
+    const next = { ...row, id: `custom-${"b".repeat(20)}`, manifest_id: "later" };
+    expect(await kindStore.createKind(env.DB, next, 1)).toBe("kind_limit");
   });
 
   it("KIND-32: a toggle by an admin who was just demoted changes nothing", async () => {

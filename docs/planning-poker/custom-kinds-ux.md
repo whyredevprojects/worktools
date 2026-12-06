@@ -18,7 +18,7 @@ Teams get a middle role, **admin**, so the owner isn't the only person who can d
 
 | Question                                | Decision                                                                                                                                                                                                  | Why                                                                                                                        |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Who can save voting types               | Anyone who is owner or admin of at least one team.                                                                                                                                                        | Only they can bring one into a team, and it bounds who stores data.                                                        |
+| Who can save voting types               | Any signed-in person, up to 20 each.                                                                                                                                                                      | They are private to their creator, who can use them in their own quick rooms, until a team owner or admin turns them on.   |
 | Who can edit or delete one              | Its creator, nobody else.                                                                                                                                                                                 | Owner's requirement. No co-editors.                                                                                        |
 | What a team's rooms offer               | Exactly the types on in the team. Built-in types are on unless turned off; saved types are off until turned on. Stored as overrides in `team_kind_settings` (owner decision, overriding the first draft). | The team decides what its rooms offer, from one list.                                                                      |
 | Who turns types on and off in a team    | The team's owner and admins, built-in and saved types alike. Members can't.                                                                                                                               | The same people who run the rest of the team.                                                                              |
@@ -192,11 +192,9 @@ My voting types                                  [ + New voting type ]
 - **Delete** confirms and names the teams: "Delete Triage refinement? It's on in Payments team and Ops and disappears from their rooms. Rounds already running keep their copy. This can't be undone." If it is the only type on in a team, the Worker refuses (409 `last_kind`) and the message names the team.
 - At 20 types, New and Duplicate are disabled with "Delete a voting type to add another".
 
-Empty and ineligible states:
+Empty state:
 
-- **No types yet, owner or admin somewhere:** "A voting type is what a room votes with: a deck, a poll, a yes/no question. Save your own here and turn them on for your teams." with `New voting type`.
-- **Not owner or admin of any team, no types:** "Voting types are created by team owners and admins. Create a team, or ask your team's owner to make you an admin." with a link to Your teams. No New button.
-- **Not owner or admin of any team, has types** (the role was lost): the list works; New and Duplicate are disabled with "Creating voting types needs an owner or admin role in a team. You can still edit and delete these."
+- **No types yet:** "A voting type is what a room votes with: a deck, a poll, a yes/no question. Save your own here and turn them on for your teams." with `New voting type`. Anyone signed in sees it, in a team or not.
 
 ### 4.2 Editor
 
@@ -280,7 +278,7 @@ A dialog, opened by `Teams` in the editor, by "Turn on in teams…" in the list,
 - The first switch-on in a team adds the type there (section 5). After that the team's owner and admins can turn it off and on from the team page as well.
 - A team where it is on but the person is now only a member is listed with a disabled switch and "You're a member here: only an owner or admin can turn it off."
 - A type that needs fixing can't be turned on anywhere ("It needs fixing before it can be turned on anywhere."); it can still be turned off.
-- No team to show: "You're not the owner or an admin of a team right now."
+- No team to show: "You can use it in your quick rooms. Turning it on for a team needs an owner or admin there."
 
 ## 5. Team page: Voting types
 
@@ -388,7 +386,7 @@ Types that need fixing count toward both caps. The two new caps live in `LIMITS`
 | Case                                                           | Rule                                                                                                                                                                                                                                                                                                                                        |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The creator stops being owner or admin of a team where it's on | It stays on. The creator can still edit it, and edits reach new rounds. They can't turn it off or on there any more; the team's owner and admins can (question 2).                                                                                                                                                                          |
-| The creator is no longer owner or admin of any team            | They keep their types: edit and delete. They can't create or duplicate (403 `not_eligible`).                                                                                                                                                                                                                                                |
+| The creator is no longer owner or admin of any team            | They keep their types and can still create, edit, duplicate and delete them, and use them in their quick rooms. Creating never needed a role.                                                                                                                                                                                               |
 | The creator leaves or is removed from a team                   | Their types stay on there, and their edits keep reaching new rounds (owner decision, question 2). The team's owner and admins can turn them off. The Remove and Leave confirms don't mention them.                                                                                                                                          |
 | The creator rejoins                                            | Nothing changes: the team's settings stayed. They start as a plain member.                                                                                                                                                                                                                                                                  |
 | The creator edits a type that's in use                         | Saved for every team at once. Rounds in progress keep their copy; a room takes the new version at its next New Round (section 6). An edit that fails the check can't be saved, so an edit can't break a team.                                                                                                                               |
@@ -426,7 +424,7 @@ Accessibility: problem lists are `role="alert"` and are announced when they chan
 **Changes to `kind-skill/SKILL.md`** (keep `party/kind-skill.spec.ts` green: examples stay valid manifests, and the Limits table still lists every `KIND_LIMITS` entry):
 
 1. **"Your job", step 3.** The answer becomes: the complete JSON in one `json` block first, then how to use it, in this order:
-   - "**In your own teams, now.** In Planning Poker open the account menu, then My voting types, then New voting type. Paste the JSON, check the preview, Save, and choose the teams to turn it on in. You need to be the owner or an admin of a team. You can change it any time."
+   - "**In your own teams, now.** In Planning Poker open the account menu, then My voting types, then New voting type. Paste the JSON, check the preview, Save, and choose the teams to turn it on in. You can use it in your quick rooms right away; turning it on for a team needs an owner or admin there. You can change it any time."
    - "**For every team.** Send the JSON to the app's owner, who adds it to the repository as `apps/planning-poker/plugins/<id>/kind.json`."
      Lead with the first route. Give the second in full only when the person asks for the type to be in the repository or available to everyone.
 2. **"Check, try, merge"** keeps its content under a heading for the repository route, after a new short section for the app route (the editor shows the same problems as the check, and the preview replaces running the app locally).
@@ -460,8 +458,7 @@ interface CustomKindDto {
 }
 interface MyKindsDto {
   kinds: CustomKindDto[];
-  canCreate: boolean; // owner or admin of a team, and under the cap
-  eligible: boolean; // owner or admin of a team, whatever the count
+  canCreate: boolean; // under the per-person cap
 }
 
 /** A saved type as a room picks it. */
@@ -505,7 +502,7 @@ interface TeamKindViewDto {
 | Endpoint                          | Who                                                                                   | Result                                                                                                                                                                       |
 | --------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /kinds`                      | any user                                                                              | `MyKindsDto`, by title                                                                                                                                                       |
-| `POST /kinds {manifest}`          | owner or admin of any team                                                            | 201 `CustomKindDto`; 400 `invalid_kind` (`fields.manifest`: the problems, one per line); 403 `not_eligible`; 409 `kind_limit`, `id_taken`; 413 `too_large`                   |
+| `POST /kinds {manifest}`          | any user                                                                              | 201 `CustomKindDto`; 400 `invalid_kind` (`fields.manifest`: the problems, one per line); 409 `kind_limit`, `id_taken`; 413 `too_large`                                       |
 | `GET /kinds/available`            | any user                                                                              | `AvailableKindsDto`: their own usable types and those on in any team they're in, each once, by title                                                                         |
 | `GET /kinds/:kindId`              | creator                                                                               | `CustomKindDto`                                                                                                                                                              |
 | `PUT /kinds/:kindId {manifest}`   | creator                                                                               | `CustomKindDto`; 400 `invalid_kind`; 409 `id_taken`; 413                                                                                                                     |
@@ -517,7 +514,7 @@ interface TeamKindViewDto {
 | `DELETE /teams/:id/kinds/:kindId` | owner or admin                                                                        | 204, also when already off; 403 for a member; 409 `last_kind`                                                                                                                |
 | Member and room endpoints         |                                                                                       | as in section 3.2                                                                                                                                                            |
 
-Error codes are in `team-api.ts` as `KIND_ERROR_CODES`: `invalid_kind`, `kind_limit`, `id_taken`, `kind_in_use`, `not_eligible`, `last_kind`. A team path's `:kindId` must be a built-in id or match `CUSTOM_KIND_ID`, else 404 without a query, like the other path ids.
+Error codes are in `team-api.ts` as `KIND_ERROR_CODES`: `invalid_kind`, `kind_limit`, `id_taken`, `kind_in_use`, `last_kind`. A team path's `:kindId` must be a built-in id or match `CUSTOM_KIND_ID`, else 404 without a query, like the other path ids.
 
 Building a team's list (`GET /teams/:id/kinds`, and the summaries in `GET /teams/:id`): one query for the team's settings rows joined to the saved types, then the check path of 7.2 per type. A creator's other types are fetched only when one of their types has `next`. The creator's membership plays no part.
 
@@ -575,7 +572,7 @@ Titles are read from the manifest; there is no title column to keep in step.
 
 In the style of `store.ts`: the condition lives in the statement, so a concurrent role change can't slip between a check and a write. Each write is one statement; when it changes nothing, the route reads why (403, 404 or 409). The code is `party/api/kind-store.ts`.
 
-- **Create:** `INSERT INTO custom_kinds … SELECT … WHERE EXISTS (a team_members row of the caller with role IN ('owner', 'admin')) AND (SELECT COUNT(*) FROM custom_kinds WHERE created_by = ?) < :limit`. A unique-index failure is 409 `id_taken`.
+- **Create:** `INSERT INTO custom_kinds … SELECT … WHERE (SELECT COUNT(*) FROM custom_kinds WHERE created_by = ?) < :limit`. A unique-index failure is 409 `id_taken`.
 - **Turn on a saved type:** `INSERT INTO team_kind_settings … SELECT … FROM custom_kinds k WHERE k.id = ? AND (the caller is a manager of the team) AND (k.created_by = :caller OR a settings row for it exists in the team) AND (saved types on in the team, other than this one) < :limit ON CONFLICT DO UPDATE SET enabled = 1`. `added_by` is written only by the insert. The route checks first that the type passes today's check (409 `invalid_kind`).
 - **Turn on a built-in type:** an upsert of `enabled = 1`, guarded by the caller being a manager.
 - **Turn off** (either kind): an upsert or update of `enabled = 0`, guarded by the caller being a manager **and** at least one other type staying on: `(built-in voting ids without an enabled = 0 row, other than this one) + (saved types on, other than this one) >= 1`. The built-in ids are bound as JSON (`json_each`).

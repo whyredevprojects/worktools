@@ -382,11 +382,7 @@ export class KindEditorComponent implements OnInit {
       }
     } catch (err) {
       const fields = err instanceof ApiError ? err.fields["manifest"] : undefined;
-      if (
-        fields &&
-        (err as ApiError).code !== KIND_ERROR_CODES.kindLimit &&
-        (err as ApiError).code !== KIND_ERROR_CODES.notEligible
-      ) {
+      if (fields && (err as ApiError).code !== KIND_ERROR_CODES.kindLimit) {
         this.serverProblems.set(fields.split("\n"));
       } else if (isNotFound(err)) {
         this.notFound.set(true);

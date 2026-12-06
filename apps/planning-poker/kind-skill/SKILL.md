@@ -21,7 +21,8 @@ don't need the repository to write a kind.
 3. Answer with the complete JSON in one `json` block first, then how to use it, in this order:
    - **In your own teams, now.** In Planning Poker open the account menu, then My voting types,
      then New voting type. Paste the JSON, check the preview, Save, and choose the teams to turn
-     it on in. You need to be the owner or an admin of a team. You can change it any time.
+     it on in. You can use it in your quick rooms right away; turning it on for a team needs an
+     owner or admin there. You can change it any time.
    - **For every team.** Send the JSON to the app's owner, who adds it to the repository as
      `apps/planning-poker/plugins/<id>/kind.json`.
 

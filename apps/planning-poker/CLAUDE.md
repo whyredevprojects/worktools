@@ -221,8 +221,8 @@ only. Types are in `src/app/shared/team-api.ts`. "Manager" below means owner or 
   View; a member only for a type on); `PUT` / `DELETE /teams/:id/kinds/:kindId` turn a type on /
   off (manager, 403 for members; a saved type never added here only by its creator, else 404;
   409 `kind_limit` | `invalid_kind` | `last_kind`)
-- My voting types: `GET /kinds` (`MyKindsDto`); `POST /kinds {manifest}` → 201 (manager of any
-  team; 400 `invalid_kind`, 403 `not_eligible`, 409 `kind_limit` | `id_taken`, 413);
+- My voting types: `GET /kinds` (`MyKindsDto`); `POST /kinds {manifest}` → 201 (any signed-in
+  user; 400 `invalid_kind`, 409 `kind_limit` | `id_taken`, 413);
   `GET /kinds/available` (quick rooms: own usable types + those on in the caller's teams);
   `GET` / `PUT` / `DELETE /kinds/:kindId` (creator only, else 404; delete 409 `kind_in_use` |
   `last_kind`)

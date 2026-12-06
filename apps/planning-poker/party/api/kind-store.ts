@@ -47,35 +47,25 @@ export async function kindsOf(db: D1Database, userId: string): Promise<CustomKin
   return results;
 }
 
-/** Whether `userId` is owner or admin of at least one team: may save voting types. */
-export async function isManagerAnywhere(db: D1Database, userId: string): Promise<boolean> {
-  const row = await db
-    .prepare(`SELECT 1 AS yes FROM team_members WHERE user_id = ? AND ${IS_MANAGER} LIMIT 1`)
-    .bind(userId)
-    .first<{ yes: number }>();
-  return row !== null;
-}
-
 /** Thrown by D1 for a second (created_by, manifest_id). */
 const isUniqueClash = (err: unknown): boolean =>
   err instanceof Error && /UNIQUE constraint failed/i.test(err.message);
 
 /**
- * Inserts `row`, in one conditional statement: only while its creator is owner or admin of a
- * team and has fewer than `limit` types. Null when saved, else why not.
+ * Inserts `row`, in one conditional statement: only while its creator has fewer than `limit`
+ * types. Null when saved, else why not.
  */
 export async function createKind(
   db: D1Database,
   row: CustomKindRow,
   limit: number,
-): Promise<"not_eligible" | "kind_limit" | "id_taken" | null> {
+): Promise<"kind_limit" | "id_taken" | null> {
   try {
     const res = await db
       .prepare(
         `INSERT INTO custom_kinds (id, created_by, manifest_id, manifest, created_at, updated_at)
          SELECT ?1, ?2, ?3, ?4, ?5, ?5
-         WHERE EXISTS (SELECT 1 FROM team_members WHERE user_id = ?2 AND ${IS_MANAGER})
-           AND (SELECT COUNT(*) FROM custom_kinds WHERE created_by = ?2) < ?6`,
+         WHERE (SELECT COUNT(*) FROM custom_kinds WHERE created_by = ?2) < ?6`,
       )
       .bind(row.id, row.created_by, row.manifest_id, row.manifest, row.created_at, limit)
       .run();
@@ -84,7 +74,7 @@ export async function createKind(
     if (isUniqueClash(err)) return "id_taken";
     throw err;
   }
-  return (await isManagerAnywhere(db, row.created_by)) ? "kind_limit" : "not_eligible";
+  return "kind_limit";
 }
 
 /**

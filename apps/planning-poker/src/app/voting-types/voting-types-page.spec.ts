@@ -47,7 +47,6 @@ describe("VotingTypesPageComponent", () => {
     api.myKinds.mockResolvedValue({
       kinds: [kind(1, { teams: [{ id: "t1", name: "Payments" }] }), kind(2)],
       canCreate: true,
-      eligible: true,
     });
     const c = await page();
     const [a, b] = c.data()?.kinds ?? [];
@@ -63,7 +62,7 @@ describe("VotingTypesPageComponent", () => {
         { id: "t2", name: "Ops" },
       ],
     });
-    api.myKinds.mockResolvedValue({ kinds: [k], canCreate: true, eligible: true });
+    api.myKinds.mockResolvedValue({ kinds: [k], canCreate: true });
     const c = await page();
     c.confirmDelete(k);
     expect(c.pending()?.message).toBe(

@@ -164,8 +164,6 @@ export const KIND_ERROR_CODES = {
   idTaken: "id_taken",
   /** 409 on deleting a voting type another of the person's types names in `next`. */
   kindInUse: "kind_in_use",
-  /** 403 on creating a voting type without being owner or admin of any team. */
-  notEligible: "not_eligible",
   /** 409 on turning off (or deleting) the last voting type on in a team. */
   lastKind: "last_kind",
 } as const;
@@ -404,8 +402,7 @@ export interface StartSessionResponse {
 // creator, as owner or admin there, and after that any owner or admin turns it off and on.
 // Under /api:
 //   GET    /kinds                         anyone   MyKindsDto
-//   POST   /kinds {manifest}              owner or admin of any team  201 CustomKindDto;
-//                                                 400 invalid_kind, 403 not_eligible,
+//   POST   /kinds {manifest}              anyone   201 CustomKindDto; 400 invalid_kind,
 //                                                 409 kind_limit | id_taken
 //   GET    /kinds/available               anyone   AvailableKindsDto (for quick rooms)
 //   GET    /kinds/:kindId                 creator  CustomKindDto (anyone else: 404)
@@ -439,10 +436,8 @@ export interface CustomKindDto {
 export interface MyKindsDto {
   /** By title (case-insensitive). */
   kinds: CustomKindDto[];
-  /** Owner or admin of at least one team, and under LIMITS.kindsPerPerson. */
+  /** Under LIMITS.kindsPerPerson (anyone signed in may create voting types). */
   canCreate: boolean;
-  /** Owner or admin of at least one team (whatever the count). */
-  eligible: boolean;
 }
 
 /** POST /api/kinds, PUT /api/kinds/:kindId: the manifest (the JSON of a `kind.json`). */
