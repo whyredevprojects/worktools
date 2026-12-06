@@ -112,7 +112,9 @@ describe("helpers", () => {
   it("EDIT-11b: a game counts its minified JSON against 32 KB", () => {
     const game = { id: "quest", script: { scenes: [] }, prompt: "x".repeat(2000) };
     const minified = new TextEncoder().encode(JSON.stringify(game)).length;
-    expect(sizeLine(JSON.stringify(game, null, 8))).toBe(`${(minified / 1024).toFixed(1)} of 32 KB`);
+    expect(sizeLine(JSON.stringify(game, null, 8))).toBe(
+      `${(minified / 1024).toFixed(1)} of 32 KB`,
+    );
     const { script: _, ...plain } = game;
     const canonical = new TextEncoder().encode(JSON.stringify(plain, null, 2)).length;
     expect(sizeLine(JSON.stringify(plain))).toBe(`${(canonical / 1024).toFixed(1)} of 4 KB`);

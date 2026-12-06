@@ -33,12 +33,7 @@ import {
   type SettingValue,
   summarize,
 } from "../shared/kind";
-import {
-  initialScriptState,
-  isGame,
-  runScript,
-  type ScriptState,
-} from "../shared/kind-script";
+import { initialScriptState, isGame, runScript, type ScriptState } from "../shared/kind-script";
 
 const YOU = "you";
 const ANA = "ana";
