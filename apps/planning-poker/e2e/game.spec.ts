@@ -34,7 +34,7 @@ async function allSee(pages: Page[], text: string, timeout?: number): Promise<vo
   for (const page of pages) await expect(prompt(page)).toContainText(text, { timeout });
 }
 
-// Tagged @game: `pnpm run e2e -- --grep @game` runs only this
+// Tagged @game: `pnpm exec playwright test --grep @game` runs only this
 test.describe("game smoke: Dungeon Standup @game", () => {
   test("three people play the first scenes together", async ({ browser }) => {
     const code = roomCode();
