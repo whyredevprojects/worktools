@@ -200,7 +200,7 @@ describe("checkManifest", () => {
     [{ ...TIMED, timer: { seconds: 30.5 } }, '"timer.seconds" must be'],
     [{ ...TIMED, timer: { seconds: "60" } }, '"timer.seconds" must be'],
     [{ ...TIMED, timer: 60 }, '"timer" must be an object'],
-    [{ ...TIMED, timer: { seconds: 60, autostart: true } }, '"timer" has an unknown key'],
+    [{ ...TIMED, timer: { seconds: 60, pause: true } }, '"timer" has an unknown key'],
     [{ ...GATE, closeWhen: undefined }, '"next" needs "closeWhen"'],
     [{ ...GATE, record: "no" }, '"record" must be'],
     [{ ...GATE, next: [] }, '"next" must be a list of 1 to 4'],
@@ -792,7 +792,8 @@ describe("checkManifest limits and cross-field rules", () => {
         { when: { any: "l" }, kind: "mood" },
       ],
     };
-    expect(Object.keys(every).sort()).toEqual([...KIND_KEYS.kind].sort());
+    // Every key but `script`, which can't go with `next` (see KIND-S01 for a game)
+    expect(Object.keys(every).sort()).toEqual(KIND_KEYS.kind.filter((k) => k !== "script").sort());
     expect(manifest(every)).toEqual(every);
   });
 
@@ -974,5 +975,479 @@ describe("a round's settings and summaries, edge cases", () => {
       l: "Large",
       "?": "Not sure",
     });
+  });
+});
+
+// --- Scripted kinds (games), docs/planning-poker/scripted-kinds.md ---------------------------
+
+const HALL = {
+  schema: 1,
+  id: "hall",
+  title: "Hall",
+  prompt: "{hp} HP, rolled {roll}. Which door?",
+  options: [
+    { value: "h-left", label: "Left", weight: 1 },
+    { value: "h-right", label: "Right", weight: 3 },
+  ],
+  ballot: "radios",
+  visibility: "live",
+  results: { layout: "per-option", stat: "none" },
+  closeWhen: "all-answered",
+  defaultValue: "h-left",
+  timer: { seconds: 3, autostart: true },
+  script: {
+    roll: 20,
+    rules: [
+      {
+        when: [{ is: ["roll", ">=", 10] }, { any: "h-left" }],
+        set: [
+          ["hp", "-", 1],
+          ["gold", "+", "count.h-right"],
+        ],
+        goto: "end",
+      },
+      { when: [{ is: ["mean", ">", "votes"] }], goto: "hall" },
+      { set: [["gold", "=", 0]] },
+    ],
+  },
+};
+const END = {
+  schema: 1,
+  id: "end",
+  title: "The end",
+  prompt: "You leave with {gold} gold.",
+  options: [
+    { value: "e-yay", label: "Yay" },
+    { value: "e-boo", label: "Boo" },
+  ],
+  ballot: "radios",
+  visibility: "live",
+  results: { layout: "per-person", stat: "none" },
+};
+const GAME = {
+  schema: 1,
+  id: "dungeon",
+  title: "Dungeon",
+  prompt: "{hero} has {hp} HP and {gold} gold. A door.",
+  settings: [{ key: "hero", label: "Hero", type: "text", optional: true }],
+  options: [
+    { value: "s0-go", label: "Enter" },
+    { value: "s0-run", label: "Also enter" },
+  ],
+  ballot: "radios",
+  visibility: "live",
+  results: { layout: "per-person", stat: "none" },
+  closeWhen: "all-answered",
+  timer: { seconds: 20, autostart: true },
+  script: {
+    vars: { hp: 3, gold: 0 },
+    scenes: [HALL, END],
+    maxSteps: 50,
+    roll: 6,
+    rules: [
+      { when: [{ top: "s0-go" }], set: [["gold", "+", "roll"]], goto: "hall" },
+      { goto: "hall" },
+    ],
+  },
+};
+
+/** The game as a test changes it: any shape at all. */
+// biome-ignore lint/suspicious/noExplicitAny: the tests break the fixture in every way
+type Loose = any;
+
+/** A copy of GAME, changed by `change` (which may mutate it freely). */
+function gameWith(change: (game: Loose) => void): unknown {
+  const game = structuredClone(GAME);
+  change(game);
+  return game;
+}
+
+describe("scripted kinds: the manifest check", () => {
+  it("KIND-S01: accepts a game, scenes and every script key included, as it is", () => {
+    expect(problemsOf(GAME)).toEqual([]);
+    expect(manifest(GAME)).toEqual(GAME);
+    expect(Object.keys(GAME.script).sort()).toEqual([...KIND_KEYS.script].sort());
+    // The stored game reads back the same, and resolves to itself
+    expect(parseKind(JSON.parse(JSON.stringify(manifest(GAME))))).toEqual(GAME);
+    expect(resolveKind(manifest(GAME), () => undefined)).toEqual(GAME);
+  });
+
+  it("KIND-S02: one condition alone is stored as a list of one", () => {
+    const kind = manifest(gameWith((g) => (g.script.rules[0].when = { top: "s0-go" })));
+    expect(kind.script?.rules?.[0]?.when).toEqual([{ top: "s0-go" }]);
+  });
+
+  it("KIND-S03: a kind without script reads exactly as before (no new keys)", () => {
+    for (const raw of [SIZE, MOOD, POLL, GATE]) expect(manifest(raw)).toStrictEqual(raw);
+    for (const raw of [SIZE, MOOD, POLL]) expect(parseKind(raw)).toStrictEqual(raw);
+    const gate = resolved(GATE, [SIZE, MOOD]);
+    expect(parseKind(JSON.parse(JSON.stringify(gate)))).toStrictEqual(gate);
+    const timed = { ...MOOD, closeWhen: { all: "up" }, timer: { seconds: 60 } };
+    expect(parseKind(timed)?.timer).toStrictEqual({ seconds: 60 });
+    // Its limits stay: the longer prompt and variable placeholders are for games only
+    expect(problemsOf({ ...MOOD, prompt: "x".repeat(KIND_LIMITS.prompt + 1) })).toEqual([
+      `"prompt" must be a text of up to ${KIND_LIMITS.prompt} characters (it may be empty)`,
+    ]);
+    expect(problemsOf({ ...MOOD, prompt: "{roll}" })).toEqual([
+      '"prompt": {roll} must name a "text" setting',
+    ]);
+  });
+
+  it("KIND-S04: timer.autostart allows down to autostartMin seconds, and only true", () => {
+    const timer = (t: unknown) => ({
+      ...GATE,
+      next: undefined,
+      closeWhen: "all-answered",
+      timer: t,
+    });
+    expect(manifest(timer({ seconds: 3, autostart: true })).timer).toEqual({
+      seconds: 3,
+      autostart: true,
+    });
+    expect(problemsOf(timer({ seconds: 2, autostart: true }))).toEqual([
+      '"timer.seconds" must be a whole number from 3 to 600',
+    ]);
+    expect(problemsOf(timer({ seconds: 3 }))).toEqual([
+      '"timer.seconds" must be a whole number from 10 to 600',
+    ]);
+    expect(problemsOf(timer({ seconds: 30, autostart: false }))).toEqual([
+      '"timer.autostart" can only be true',
+    ]);
+  });
+
+  it.each<[string, (g: Loose) => void, string]>([
+    // script itself
+    [
+      "script without scenes",
+      (g) => delete g.script.scenes,
+      '"script" needs "scenes": a script makes the kind a game',
+    ],
+    ["vars without scenes", (g) => delete g.script.scenes, '"script.vars" needs "script.scenes"'],
+    ["script not an object", (g) => (g.script = 3), '"script" must be an object'],
+    ["unknown script key", (g) => (g.script.loop = 1), '"script" has an unknown key "loop"'],
+    ["no scenes", (g) => (g.script.scenes = []), '"script.scenes" must be a list of 1 to 40'],
+    [
+      "too many scenes",
+      (g) => (g.script.scenes = Array.from({ length: 41 }, (_, i) => ({ ...END, id: `end${i}` }))),
+      '"script.scenes" must be a list of 1 to 40',
+    ],
+    [
+      "maxSteps 0",
+      (g) => (g.script.maxSteps = 0),
+      '"script.maxSteps" must be a whole number from 1 to 1000',
+    ],
+    [
+      "maxSteps 1001",
+      (g) => (g.script.maxSteps = 1001),
+      '"script.maxSteps" must be a whole number from 1 to 1000',
+    ],
+    ["roll 1", (g) => (g.script.roll = 1), '"script.roll" must be a whole number from 2 to 100'],
+    [
+      "roll 101",
+      (g) => (g.script.roll = 101),
+      '"script.roll" must be a whole number from 2 to 100',
+    ],
+    [
+      "script with next",
+      (g) => (g.next = [{ kind: "size" }]),
+      `"next" can't go with "script" (use its rules' "goto")`,
+    ],
+    // vars
+    ["no vars", (g) => (g.script.vars = {}), '"script.vars" must be an object of 1 to 8 variables'],
+    [
+      "nine vars",
+      (g) =>
+        (g.script.vars = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`v${i}`, 0]))),
+      '"script.vars" must be an object of 1 to 8 variables',
+    ],
+    [
+      "bad var name",
+      (g) => (g.script.vars["Hp"] = 1),
+      'script.vars: "Hp" must be a short camelCase name',
+    ],
+    [
+      "reserved var name",
+      (g) => (g.script.vars.votes = 1),
+      'script.vars: "votes" is a reserved name (roll, votes, mean, count)',
+    ],
+    [
+      "var not whole",
+      (g) => (g.script.vars.hp = 1.5),
+      "script.vars.hp must be a whole number within ±1000000 (its start value)",
+    ],
+    [
+      "var too big",
+      (g) => (g.script.vars.hp = 1_000_001),
+      "script.vars.hp must be a whole number within ±1000000 (its start value)",
+    ],
+    [
+      "var named as a setting",
+      (g) => (g.script.vars.hero = 1),
+      'setting "hero" has the name of a variable',
+    ],
+    // rules
+    ["rules without closeWhen", (g) => delete g.closeWhen, '"script.rules" needs "closeWhen"'],
+    [
+      "nine rules",
+      (g) => (g.script.rules = Array.from({ length: 9 }, () => ({}))),
+      '"script.rules" must be a list of 1 to 8',
+    ],
+    [
+      "unknown rule key",
+      (g) => (g.script.rules[1].otherwise = "x"),
+      'script.rules[1] has an unknown key "otherwise"',
+    ],
+    [
+      "goto nowhere",
+      (g) => (g.script.rules[1].goto = "attic"),
+      "script.rules[1].goto must be the id of one of the game's scenes (not the game's own)",
+    ],
+    [
+      "goto the root",
+      (g) => (g.script.rules[1].goto = "dungeon"),
+      "script.rules[1].goto must be the id of one of the game's scenes (not the game's own)",
+    ],
+    // conditions
+    [
+      "five conditions",
+      (g) => (g.script.rules[0].when = Array(5).fill({ top: "s0-go" })),
+      "script.rules[0].when must be a list of 1 to 4",
+    ],
+    [
+      "two keys",
+      (g) => (g.script.rules[0].when = [{ top: "s0-go", any: "s0-go" }]),
+      'script.rules[0].when[0] must be one of { "all" }, { "any" }, { "top" } or { "is" }',
+    ],
+    [
+      "unknown condition key",
+      (g) => (g.script.rules[0].when = { most: "s0-go" }),
+      'script.rules[0].when has an unknown key "most"',
+    ],
+    [
+      "top of no option",
+      (g) => (g.script.rules[0].when = [{ top: "s1" }]),
+      "script.rules[0].when[0].top must be the value of one of the fixed options",
+    ],
+    [
+      "all of no option",
+      (g) => (g.script.rules[0].when = { all: "s1" }),
+      "script.rules[0].when.all must be the value of one of the fixed options",
+    ],
+    [
+      "is of two",
+      (g) => (g.script.rules[0].when = [{ is: ["hp", "="] }]),
+      "script.rules[0].when[0].is must be [a, op, b] with op one of = != < <= > >=",
+    ],
+    [
+      "is with a bad op",
+      (g) => (g.script.rules[0].when = [{ is: ["hp", "==", 1] }]),
+      "script.rules[0].when[0].is must be [a, op, b] with op one of = != < <= > >=",
+    ],
+    [
+      "is of an unknown name",
+      (g) => (g.script.rules[0].when = [{ is: ["mana", ">", 1] }]),
+      'script.rules[0].when[0].is: each side must be an integer within ±1000000, a variable, "roll", "votes", "mean" or "count.<option value>"',
+    ],
+    [
+      "is of a fraction",
+      (g) => (g.script.rules[0].when = [{ is: ["hp", ">", 0.5] }]),
+      'script.rules[0].when[0].is: each side must be an integer within ±1000000, a variable, "roll", "votes", "mean" or "count.<option value>"',
+    ],
+    [
+      "count of no option",
+      (g) => (g.script.rules[0].when = [{ is: ["count.s1", ">", 0] }]),
+      'script.rules[0].when[0].is: each side must be an integer within ±1000000, a variable, "roll", "votes", "mean" or "count.<option value>"',
+    ],
+    [
+      "bare count",
+      (g) => (g.script.rules[0].when = [{ is: ["count", ">", 0] }]),
+      'script.rules[0].when[0].is: each side must be an integer within ±1000000, a variable, "roll", "votes", "mean" or "count.<option value>"',
+    ],
+    // sets
+    [
+      "five sets",
+      (g) => (g.script.rules[0].set = Array(5).fill(["hp", "+", 1])),
+      "script.rules[0].set must be a list of 1 to 4",
+    ],
+    [
+      "set with a bad op",
+      (g) => (g.script.rules[0].set = [["hp", "^", 2]]),
+      "script.rules[0].set[0] must be [variable, op, operand] with op one of = + - * / %",
+    ],
+    [
+      "set of an undeclared variable",
+      (g) => (g.script.rules[0].set = [["mana", "+", 1]]),
+      'script.rules[0].set[0]: "mana" is not a variable of the game',
+    ],
+    [
+      "set of roll",
+      (g) => (g.script.rules[0].set = [["roll", "=", 1]]),
+      'script.rules[0].set[0]: "roll" is not a variable of the game',
+    ],
+    [
+      "set to a text",
+      (g) => (g.script.rules[0].set = [["hp", "=", "lots"]]),
+      'script.rules[0].set[0]: the operand must be an integer within ±1000000, a variable, "roll", "votes", "mean" or "count.<option value>"',
+    ],
+    // prompts
+    [
+      "placeholder of no variable",
+      (g) => (g.prompt = "{mana}"),
+      '"prompt": {mana} must name a "text" setting, a variable of the game or "roll"',
+    ],
+    [
+      "prompt of 301",
+      (g) => (g.prompt = "x".repeat(301)),
+      '"prompt" must be a text of up to 300 characters (it may be empty)',
+    ],
+    // scenes
+    [
+      "a scene's vars",
+      (g) => (g.script.scenes[0].script.vars = { mp: 1 }),
+      'script.scenes[0]: "script.vars": only the game itself (not a scene) may have it',
+    ],
+    [
+      "a scene's scenes",
+      (g) => (g.script.scenes[0].script.scenes = [END]),
+      'script.scenes[0]: "script.scenes": only the game itself (not a scene) may have it',
+    ],
+    [
+      "a scene's maxSteps",
+      (g) => (g.script.scenes[0].script.maxSteps = 5),
+      'script.scenes[0]: "script.maxSteps": only the game itself (not a scene) may have it',
+    ],
+    [
+      "a scene's next",
+      (g) => (g.script.scenes[1].next = [{ kind: "size" }]),
+      `script.scenes[1]: "next" needs "closeWhen"`,
+    ],
+    [
+      "a scene's next",
+      (g) => (g.script.scenes[1].next = [{ kind: "size" }]),
+      'script.scenes[1]: next[0].kind: a scene can\'t have "next"',
+    ],
+    [
+      "a scene's unknown key",
+      (g) => (g.script.scenes[1].colour = "red"),
+      'script.scenes[1]: the kind has an unknown key "colour"',
+    ],
+    [
+      "a broken scene",
+      (g) => (g.script.scenes[1].title = ""),
+      'script.scenes[1]: "title" must be 1 to 40 characters',
+    ],
+    [
+      "a scene's bad goto",
+      (g) => (g.script.scenes[0].script.rules[2].goto = "dungeon"),
+      "script.scenes[0]: script.rules[2].goto must be the id of one of the game's scenes (not the game's own)",
+    ],
+    [
+      "a scene's undeclared variable",
+      (g) => (g.script.scenes[0].prompt = "{mp}"),
+      'script.scenes[0]: "prompt": {mp} must name a "text" setting, a variable of the game or "roll"',
+    ],
+    [
+      "a scene's setting named as a variable",
+      (g) => (g.script.scenes[1].settings = [{ key: "gold", label: "G", type: "text" }]),
+      'script.scenes[1]: setting "gold" has the name of a variable',
+    ],
+    [
+      "a scene's top of another scene's option",
+      (g) => (g.script.scenes[0].script.rules[0].when[1] = { top: "s0-go" }),
+      "script.scenes[0]: script.rules[0].when[1].top must be the value of one of the fixed options",
+    ],
+    [
+      "a scene's rules without closeWhen",
+      (g) => delete g.script.scenes[0].closeWhen,
+      'script.scenes[0]: "script.rules" needs "closeWhen"',
+    ],
+    ["a scene id twice", (g) => (g.script.scenes[1].id = "hall"), 'scene id "hall" appears twice'],
+    [
+      "a scene with the game's id",
+      (g) => (g.script.scenes[1].id = "dungeon"),
+      'script.scenes[1].id "dungeon" is the game\'s own id',
+    ],
+  ])("KIND-S05: refuses %s", (_, change, problem) => {
+    expect(problemsOf(gameWith(change))).toContain(problem);
+  });
+
+  it("KIND-S06: a game's limits: 40 scenes, 8 vars, 8 rules, 4 conditions and sets, ±intMax", () => {
+    const L = KIND_LIMITS;
+    const big = gameWith((g) => {
+      g.script.vars = Object.fromEntries(
+        Array.from({ length: L.vars }, (_, i) => [`v${i}`, L.intMax]),
+      );
+      g.script.vars.v0 = -L.intMax;
+      g.prompt = "x".repeat(L.scenePrompt);
+      g.script.scenes = Array.from({ length: L.scenes }, (_, i) => ({
+        ...END,
+        prompt: "",
+        id: `end${i}`,
+      }));
+      g.script.maxSteps = L.maxSteps;
+      g.script.roll = L.rollMax;
+      g.script.rules = Array.from({ length: L.scriptRules }, () => ({
+        when: Array(L.conditions).fill({ is: ["v0", "<", L.intMax] }),
+        set: Array(L.sets).fill(["v1", "-", -L.intMax]),
+        goto: "end0",
+      }));
+    });
+    expect(problemsOf(big)).toEqual([]);
+  });
+
+  it("KIND-S07: a scene's own script may be empty or hold only roll", () => {
+    expect(problemsOf(gameWith((g) => (g.script.scenes[1].script = {})))).toEqual([]);
+    expect(problemsOf(gameWith((g) => (g.script.scenes[1].script = { roll: 6 })))).toEqual([]);
+  });
+});
+
+describe("scripted kinds: resolving and stored kinds", () => {
+  it("KIND-S08: a next rule can't lead to a game, in a manifest set or a stored kind", () => {
+    const game = manifest(GAME);
+    const gate = manifest({ ...GATE, next: [{ kind: "dungeon" }] });
+    expect(resolveKind(gate, (id) => (id === "dungeon" ? game : undefined))).toBeNull();
+    expect(parseKind({ ...GATE, next: [{ kind: GAME }] })).toBeNull();
+    // ...nor to one of its scenes on its own
+    expect(parseKind({ ...GATE, next: [{ kind: { ...END, script: {} } }] })).toBeNull();
+  });
+
+  it("KIND-S09: a scene on its own (scene form) is a stored kind, its names checked by form only", () => {
+    const hall = { ...HALL, prompt: `${"x".repeat(250)} {hp} {anything}` };
+    expect(parseKind(hall)).toEqual(hall);
+    expect(parseKind({ ...END, script: {} })).toEqual({ ...END, script: {} });
+    // The root in scene form: no vars, scenes or maxSteps
+    const { vars: _v, scenes: _s, maxSteps: _m, ...rootScript } = GAME.script;
+    const root = { ...GAME, script: rootScript };
+    expect(parseKind(root)).toEqual(root);
+    // Badly formed names are still refused, and root-only keys need scenes
+    expect(parseKind({ ...HALL, prompt: "{Bad name}" })).toBeNull();
+    expect(
+      parseKind({ ...HALL, script: { ...HALL.script, rules: [{ goto: "Not An Id" }] } }),
+    ).toBeNull();
+    expect(parseKind({ ...HALL, script: { rules: [{ set: [["votes", "=", 1]] }] } })).toBeNull();
+    expect(parseKind({ ...HALL, script: { ...HALL.script, vars: { hp: 1 } } })).toBeNull();
+    expect(parseKind({ ...HALL, script: { ...HALL.script, maxSteps: 3 } })).toBeNull();
+    // A stand-alone scene is no manifest
+    expect(problemsOf(HALL)).toContain('"script" needs "scenes": a script makes the kind a game');
+  });
+
+  it("KIND-S10: a stored game may carry keys a newer client knows; its rules still hold", () => {
+    const newer = gameWith((g) => {
+      g.script.music = "doom";
+      g.script.rules[1].delay = 3;
+      g.script.scenes[0].extra = 1;
+    });
+    expect(parseKind(newer)).toEqual(GAME);
+    expect(parseKind(gameWith((g) => (g.script.rules[1].goto = "attic")))).toBeNull();
+  });
+
+  it("KIND-S11: promptOf fills placeholders from text settings, then from variables", () => {
+    const game = parseKind(GAME) as ResolvedKind;
+    expect(promptOf(game, { hero: "Ada" }, { hp: 3, gold: -2, roll: 0 })).toBe(
+      "Ada has 3 HP and -2 gold. A door.",
+    );
+    expect(promptOf(game, {})).toBe("has  HP and  gold. A door.");
+    // A setting wins over a variable of the same name
+    expect(promptOf(game, { hero: "Ada" }, { hero: 1 })).toBe("Ada has  HP and  gold. A door.");
   });
 });

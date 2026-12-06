@@ -54,7 +54,7 @@ A kind without `script` behaves byte-for-byte as before.
 | ---------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `vars`     | root  | `{ name: integer }`, 1–8 entries. Names match the setting-key pattern (`^[a-z][a-zA-Z0-9]{0,23}$`), are not reserved (`roll`, `votes`, `mean`, `count`) and don't clash with a setting key. Values within ±1 000 000. |
 | `scenes`   | root  | 1–40 kinds. Each scene's `id` is local to the game: unique among the scenes, not the root's id. A scene may not have `next`, `vars`, `scenes` or `maxSteps`.                                                          |
-| `maxSteps` | root  | Gotos per game run (since the root's last fresh start). Past it, the goto is not taken and the round is revealed.                                                                                                     |
+| `maxSteps` | root  | Gotos per game run (since the root's last fresh start). Past it, a matching rule with a `goto` is not applied at all (no roll, no `set`s, state unchanged) and the round is revealed.                                 |
 | `roll`     | any   | Before rules are checked, draw an integer 1..N on the server (`crypto.getRandomValues`), stored as the variable `roll`. Without it, `roll` keeps its last value (0 at start).                                         |
 | `rules`    | any   | Needs `closeWhen` (like `next`). Each rule: `when` (optional), `set` (optional), `goto` (optional).                                                                                                                   |
 
@@ -104,9 +104,16 @@ nothing and clears it as today, and starts it again when someone connects.
 
 ### Sizes and limits
 
-- A game manifest may be up to 24 KiB (`KIND_LIMITS.gameBytes`); other manifests keep 4 KiB.
-  A saved game's resolved size is bounded by the same 24 KiB instead of
-  `LIMITS.kindResolvedBytes`.
+- A game manifest may be up to 32 KiB (`KIND_LIMITS.gameBytes`), counted on its **minified**
+  JSON (`JSON.stringify` of the parsed manifest), because Biome pretty-prints `plugins/*.json`
+  (a game of about 24 KB minified is about 35 KB pretty-printed). `scripts/check-plugins.ts`
+  measures a manifest with `script.scenes` that way (and refuses a file over twice the limit
+  before parsing); any other manifest keeps the 4 KiB limit on the file as it is. For saved
+  types, `custom-kind.ts` (`manifestSize`, `manifestBytes`) measures a game minified against
+  32 KiB, other kinds on their canonical (two-space) text against 4 KiB, as before. A saved
+  game's resolved size is bounded by the same 32 KiB instead of `LIMITS.kindResolvedBytes`.
+- `LIMITS.kindRequestBytes` (the save request body, checked by the Worker before parsing) is
+  48 KiB, so a 32 KiB game fits.
 - A game is one manifest, so it uses one plugin slot or one saved-type slot.
 
 ## Room state
@@ -156,7 +163,7 @@ Round, and a room that emptied and came back).
   existing specs must pass untouched, and a spec pins that a kind without `script` writes
   nothing new (`session.script` stays unwritten).
 - Hard limits: 40 scenes, 8 variables, 8 rules per scene, 4 conditions per `when`, 4 `set`s per
-  rule, ±1 000 000, `maxSteps` ≤ 1000, autostart ≥ 3 s, 24 KiB per game.
+  rule, ±1 000 000, `maxSteps` ≤ 1000, autostart ≥ 3 s, 32 KiB (minified) per game.
 - Not in scope: per-player state, hidden information (votes sync to every client; the UI hides
   them, devtools don't), persistence beyond the room, functions, string variables.
 
@@ -173,10 +180,13 @@ Round, and a room that emptied and came back).
 - A scene's settings may not share a name with a variable either.
 - `when` is stored as a list, also when the manifest gives one condition alone.
 - `count` alone, `votes` and `mean` are reserved and read-only; `roll` is read-only too.
+- `all`, `any` and `top` never match when there are no ballots.
 - `mean` rounds with `Math.round` (halves up). Ballots that aren't one of the scene's fixed
   options still count in `votes`, never in `mean` or a `count.<value>`.
-- A matching rule applies its `set`s also when it has no `goto`, or when `maxSteps` stops its
-  goto; `steps` only grows when the goto is taken.
+- A matching rule without `goto` applies its `set`s, then the round is revealed. A matching
+  rule with a `goto` once `maxSteps` gotos were taken applies nothing: `runScript` returns the
+  state it was given (the roll isn't stored either) and null. `steps` only grows when a goto is
+  taken.
 - `parseScriptState`: a stored value that isn't a whole number falls back to the start value;
   `steps` is held to 0…`KIND_LIMITS.maxSteps`.
 - Problems inside a scene are prefixed like those of a nested `next` kind:

@@ -37,7 +37,39 @@ export const KIND_LIMITS = {
   /** A `timer`'s length, in whole seconds. */
   timerMin: 10,
   timerMax: 600,
+  /** A `timer` with `autostart`: its shortest length, in whole seconds. */
+  autostartMin: 3,
+  // Scripted kinds (games, docs/planning-poker/scripted-kinds.md)
+  /** A game's `script.scenes`. */
+  scenes: 40,
+  /** A game's `script.vars`. */
+  vars: 8,
+  /** A scene's `script.rules`. */
+  scriptRules: 8,
+  /** Conditions in one rule's `when`. */
+  conditions: 4,
+  /** Assignments in one rule's `set`. */
+  sets: 4,
+  /** Every number a script holds or computes stays within ±intMax. */
+  intMax: 1_000_000,
+  /** A game's `script.maxSteps` (gotos per run); SCRIPT_MAX_STEPS when left out. */
+  maxSteps: 1000,
+  /** A `script.roll`: draws 1..N, N from 2 to rollMax. */
+  rollMax: 100,
+  /** A prompt in a game (root and scenes), instead of `prompt`. */
+  scenePrompt: 300,
+  /**
+   * A game's manifest, in bytes of its minified JSON (`JSON.stringify`), instead of `bytes`,
+   * which counts the file (or the canonical text) as it is.
+   */
+  gameBytes: 32 * 1024,
 } as const;
+
+/** A game's `maxSteps` when it doesn't say. */
+export const SCRIPT_MAX_STEPS = 300;
+
+/** Names a script reads but no variable may take (see `ScriptOperand`). */
+export const SCRIPT_RESERVED = ["roll", "votes", "mean", "count"] as const;
 
 /** One field of the form the room fills in for a round. */
 export type SettingField =
@@ -122,14 +154,84 @@ export interface KindDef<Ref = string> {
    * Only with `closeWhen`. The ballot stays locked until someone starts the countdown; when it
    * runs out the server closes the round, counting `defaultValue` for whoever hasn't chosen.
    */
-  readonly timer?: { readonly seconds: number };
+  readonly timer?: {
+    readonly seconds: number;
+    /**
+     * The server starts the countdown itself as soon as the round is being voted on and someone
+     * is connected. `seconds` may then be as short as KIND_LIMITS.autostartMin.
+     */
+    readonly autostart?: true;
+  };
   /** `false`: the round never reaches the history. */
   readonly record?: false;
   /** Only with `closeWhen`. No rule matches: the round is revealed as usual. */
   readonly next?: readonly NextRule<Ref>[];
+  /**
+   * Makes the kind a game, or a scene of one (docs/planning-poker/scripted-kinds.md). A kind
+   * with `script` never has `next`.
+   */
+  readonly script?: KindScript;
 }
 
 export type ResolvedKind = KindDef<ResolvedKind>;
+
+// --- Scripts (games) ----------------------------------------------------------------------
+
+/**
+ * A scene of a game: a complete kind that can't have `next` (hence `never`), and whose own
+ * `script` holds only `roll` and `rules`.
+ */
+export type SceneDef = KindDef<never>;
+
+/**
+ * An integer (within ±KIND_LIMITS.intMax) or a name: a declared variable, `roll` (the last roll,
+ * 0 before any), `votes` (ballots counted), `mean` (their weighted mean, rounded; 0 when none)
+ * or `count.<value>` (ballots for that fixed option of the scene).
+ */
+export type ScriptOperand = number | string;
+export type CompareOp = "=" | "!=" | "<" | "<=" | ">" | ">=";
+/** `/` truncates toward zero; `/` and `%` by 0 give 0. Results are clamped to ±intMax. */
+export type SetOp = "=" | "+" | "-" | "*" | "/" | "%";
+export const COMPARE_OPS: readonly CompareOp[] = ["=", "!=", "<", "<=", ">", ">="];
+export const SET_OPS: readonly SetOp[] = ["=", "+", "-", "*", "/", "%"];
+
+/** Over the round's ballots (`all`, `any`, `top`: a fixed option of the scene), or a comparison. */
+export type ScriptCondition =
+  | { readonly all: string }
+  | { readonly any: string }
+  /** That option alone is the most chosen (a tie never matches). */
+  | { readonly top: string }
+  | { readonly is: readonly [ScriptOperand, CompareOp, ScriptOperand] };
+
+/** `[variable, op, operand]`: the variable becomes `variable op operand`. */
+export type ScriptSet = readonly [string, SetOp, ScriptOperand];
+
+export interface ScriptRule {
+  /** Every condition holds (a manifest may give one alone; it is stored as a list). Left out: always. */
+  readonly when?: readonly ScriptCondition[];
+  /** Applied in order when the rule matches. */
+  readonly set?: readonly ScriptSet[];
+  /** A scene of the game (never the root). Left out: the round is revealed; the game ends. */
+  readonly goto?: string;
+}
+
+/**
+ * A kind's `script`. A game's root has `scenes` (and may have `vars`, `maxSteps`); every scene,
+ * root included, may have `roll` and `rules`. A kind whose script has no `scenes` is a scene
+ * on its own ("scene form", how a room stores the scene being played).
+ */
+export interface KindScript {
+  /** Root only: the variables and their start values (integers). */
+  readonly vars?: Readonly<Record<string, number>>;
+  /** Root only: the other scenes. Their ids are local to the game. */
+  readonly scenes?: readonly SceneDef[];
+  /** Root only: gotos per run of the game; SCRIPT_MAX_STEPS when left out. */
+  readonly maxSteps?: number;
+  /** At close, before the rules: draw 1..roll into the variable `roll`. */
+  readonly roll?: number;
+  /** Needs `closeWhen`. The first rule that matches is applied. */
+  readonly rules?: readonly ScriptRule[];
+}
 
 export interface Summary {
   /** The result on its own ("5.3", "🟢 Fits"); empty when there is none. */
@@ -170,6 +272,7 @@ export const KIND_KEYS = {
     "timer",
     "record",
     "next",
+    "script",
   ],
   setting: ["key", "label", "type", "optional", "placeholder", "min", "max"],
   option: ["value", "label", "icon", "weight"],
@@ -179,14 +282,39 @@ export const KIND_KEYS = {
   rule: ["when", "kind"],
   when: ["all", "any"],
   closeWhen: ["all"],
-  timer: ["seconds"],
+  timer: ["seconds", "autostart"],
+  script: ["vars", "scenes", "maxSteps", "roll", "rules"],
+  scriptRule: ["when", "set", "goto"],
+  scriptCondition: ["all", "any", "top", "is"],
 };
 
 type RefReader<Ref> = (raw: unknown, at: string, problems: string[]) => Ref | null;
 
 /**
+ * The names a game's scripts may use. `null`: not known here (a scene read on its own, as a
+ * room stores the scene being played): any well-formed name passes.
+ */
+interface ScriptScope {
+  readonly vars: ReadonlySet<string> | null;
+  readonly scenes: ReadonlySet<string> | null;
+}
+
+const UNKNOWN_SCOPE: ScriptScope = { vars: null, scenes: null };
+const isInt = (v: unknown): v is number =>
+  isNumber(v) && Number.isInteger(v) && Math.abs(v) <= KIND_LIMITS.intMax;
+const isReserved = (name: string): boolean => (SCRIPT_RESERVED as readonly string[]).includes(name);
+const ROOT_ONLY = ["vars", "scenes", "maxSteps"] as const;
+
+/** A scene can't have `next`: what its rules would name. */
+const noRef: RefReader<never> = (_, at, found) => {
+  found.push(`${at}: a scene can't have "next"`);
+  return null;
+};
+
+/**
  * Reads a kind, adding what is wrong with it to `problems`; the result is only to be used when
- * nothing was added. `strict` (manifests) also refuses keys the schema doesn't know.
+ * nothing was added. `strict` (manifests) also refuses keys the schema doesn't know. `scene`:
+ * the kind is one of a game's `script.scenes`, read with the game's names.
  */
 function read<Ref>(
   raw: unknown,
@@ -194,6 +322,7 @@ function read<Ref>(
   strict: boolean,
   problems: string[],
   at = "",
+  scene?: ScriptScope,
 ): KindDef<Ref> | null {
   const say = (message: string): void => {
     problems.push(at + message);
@@ -222,13 +351,66 @@ function read<Ref>(
   fields(raw, "the kind", KIND_KEYS.kind);
   if (raw["schema"] !== 1) say('"schema" must be 1');
   const { id, title, prompt } = raw;
+  // A game, or a scene of one: its variables and scenes, before the prompt names them
+  const rawScript = raw["script"];
+  const script = rawScript === undefined ? {} : fields(rawScript, '"script"', KIND_KEYS.script);
+  const inGame = scene !== undefined || rawScript !== undefined;
+  const isRoot = scene === undefined && script["scenes"] !== undefined;
+  let vars: Record<string, number> | undefined;
+  const sceneIds = new Set<string>();
+  if (isRoot) {
+    if (script["vars"] !== undefined) {
+      vars = {};
+      const rawVars = isRecord(script["vars"]) ? script["vars"] : {};
+      const count = Object.keys(rawVars).length;
+      if (!isRecord(script["vars"]) || count < 1 || count > KIND_LIMITS.vars) {
+        say(`"script.vars" must be an object of 1 to ${KIND_LIMITS.vars} variables`);
+      }
+      for (const [name, value] of Object.entries(rawVars)) {
+        if (!SETTING_KEY.test(name)) {
+          say(`script.vars: "${name}" must be a short camelCase name`);
+        } else if (isReserved(name)) {
+          say(`script.vars: "${name}" is a reserved name (${SCRIPT_RESERVED.join(", ")})`);
+        } else if (!isInt(value)) {
+          say(
+            `script.vars.${name} must be a whole number within ±${KIND_LIMITS.intMax} (its start value)`,
+          );
+        } else {
+          vars[name] = value;
+        }
+      }
+    }
+    const rawScenes = Array.isArray(script["scenes"]) ? script["scenes"] : [];
+    for (const item of rawScenes) {
+      const sceneId = isRecord(item) ? item["id"] : undefined;
+      if (typeof sceneId === "string" && KIND_ID.test(sceneId)) sceneIds.add(sceneId);
+    }
+    if (typeof id === "string") sceneIds.delete(id);
+  } else {
+    for (const key of ROOT_ONLY) {
+      if (script[key] === undefined) continue;
+      if (scene) say(`"script.${key}": only the game itself (not a scene) may have it`);
+      else say(`"script.${key}" needs "script.scenes"`);
+    }
+    if (rawScript !== undefined && strict && !scene) {
+      say('"script" needs "scenes": a script makes the kind a game');
+    }
+  }
+  const scope: ScriptScope =
+    scene ??
+    (isRoot ? { vars: new Set(Object.keys(vars ?? {})), scenes: sceneIds } : UNKNOWN_SCOPE);
+  /** A variable a `set` may change, or a prompt name (well-formed when the scope doesn't know). */
+  const isVar = (name: string): boolean =>
+    scope.vars ? scope.vars.has(name) : SETTING_KEY.test(name) && !isReserved(name);
+
   if (typeof id !== "string" || !KIND_ID.test(id)) {
     say('"id" must be 2 to 32 lowercase letters, digits or dashes, starting with a letter');
   }
   if (!isText(title, KIND_LIMITS.title))
     say(`"title" must be 1 to ${KIND_LIMITS.title} characters`);
-  if (!isText(prompt, KIND_LIMITS.prompt, 0)) {
-    say(`"prompt" must be a text of up to ${KIND_LIMITS.prompt} characters (it may be empty)`);
+  const promptMax = inGame ? KIND_LIMITS.scenePrompt : KIND_LIMITS.prompt;
+  if (!isText(prompt, promptMax, 0)) {
+    say(`"prompt" must be a text of up to ${promptMax} characters (it may be empty)`);
   }
 
   const settings: SettingField[] = [];
@@ -280,7 +462,14 @@ function read<Ref>(
   const hasSetting = (key: unknown, type: SettingField["type"]): key is string =>
     settings.some((s) => s.key === key && s.type === type);
   for (const [, key] of typeof prompt === "string" ? prompt.matchAll(PLACEHOLDER) : []) {
-    if (!hasSetting(key, "text")) say(`"prompt": {${key}} must name a "text" setting`);
+    if (hasSetting(key, "text")) continue;
+    if (!inGame) say(`"prompt": {${key}} must name a "text" setting`);
+    else if (key !== "roll" && !(key !== undefined && isVar(key))) {
+      say(`"prompt": {${key}} must name a "text" setting, a variable of the game or "roll"`);
+    }
+  }
+  for (const field of scope.vars ? settings : []) {
+    if (scope.vars?.has(field.key)) say(`setting "${field.key}" has the name of a variable`);
   }
 
   const fixed: KindOption[] = [];
@@ -368,9 +557,12 @@ function read<Ref>(
 
   let timer: KindDef["timer"];
   if (raw["timer"] !== undefined) {
-    const { seconds } = fields(raw["timer"], '"timer"', KIND_KEYS.timer);
-    const { timerMin, timerMax } = KIND_LIMITS;
-    if (
+    const { seconds, autostart } = fields(raw["timer"], '"timer"', KIND_KEYS.timer);
+    const { timerMax } = KIND_LIMITS;
+    const timerMin = autostart === true ? KIND_LIMITS.autostartMin : KIND_LIMITS.timerMin;
+    if (autostart !== undefined && autostart !== true) {
+      say('"timer.autostart" can only be true');
+    } else if (
       !isNumber(seconds) ||
       !Number.isInteger(seconds) ||
       seconds < timerMin ||
@@ -380,7 +572,7 @@ function read<Ref>(
     } else if (closeWhen === undefined) {
       say('"timer" needs "closeWhen"');
     } else {
-      timer = { seconds };
+      timer = { seconds, ...(autostart === true ? { autostart } : {}) };
     }
   }
   if (record !== undefined && typeof record !== "boolean") say('"record" must be true or false');
@@ -388,6 +580,7 @@ function read<Ref>(
   let next: NextRule<Ref>[] | undefined;
   if (raw["next"] !== undefined) {
     if (closeWhen === undefined) say('"next" needs "closeWhen"');
+    if (rawScript !== undefined) say('"next" can\'t go with "script" (use its rules\' "goto")');
     next = [];
     for (const [i, item] of items(raw["next"], '"next"', 1, KIND_LIMITS.rules).entries()) {
       const where = `next[${i}]`;
@@ -402,6 +595,134 @@ function read<Ref>(
       const kind = readRef(rule["kind"], `${at}${where}.kind`, problems);
       if (kind !== null) next.push({ ...(when ? { when } : {}), kind });
     }
+  }
+
+  // The script's own part: roll and rules (any scene), then the root's scenes and maxSteps
+  let readScript: KindScript | undefined;
+  if (rawScript !== undefined) {
+    const { roll, maxSteps } = script;
+    if (roll !== undefined && !(isInt(roll) && roll >= 2 && roll <= KIND_LIMITS.rollMax)) {
+      say(`"script.roll" must be a whole number from 2 to ${KIND_LIMITS.rollMax}`);
+    }
+    if (
+      isRoot &&
+      maxSteps !== undefined &&
+      !(isInt(maxSteps) && maxSteps >= 1 && maxSteps <= KIND_LIMITS.maxSteps)
+    ) {
+      say(`"script.maxSteps" must be a whole number from 1 to ${KIND_LIMITS.maxSteps}`);
+    }
+
+    /** A number or a name the script can read, in this scene. */
+    const isOperand = (v: unknown): boolean => {
+      if (typeof v === "number") return isInt(v);
+      if (typeof v !== "string") return false;
+      if (v === "roll" || v === "votes" || v === "mean") return true;
+      if (v.startsWith("count.")) return isValue(v.slice("count.".length));
+      return isVar(v);
+    };
+    const operandText = `an integer within ±${KIND_LIMITS.intMax}, a variable, "roll", "votes", "mean" or "count.<option value>"`;
+
+    const rules: ScriptRule[] = [];
+    if (script["rules"] !== undefined) {
+      if (closeWhen === undefined) say('"script.rules" needs "closeWhen"');
+      const rawRules = items(script["rules"], '"script.rules"', 1, KIND_LIMITS.scriptRules);
+      for (const [i, item] of rawRules.entries()) {
+        const where = `script.rules[${i}]`;
+        const rule = fields(item, where, KIND_KEYS.scriptRule);
+        const when: ScriptCondition[] = [];
+        if (rule["when"] !== undefined) {
+          const list = Array.isArray(rule["when"])
+            ? items(rule["when"], `${where}.when`, 1, KIND_LIMITS.conditions)
+            : [rule["when"]];
+          for (const [j, entry] of list.entries()) {
+            const w = Array.isArray(rule["when"]) ? `${where}.when[${j}]` : `${where}.when`;
+            const cond = fields(entry, w, KIND_KEYS.scriptCondition);
+            const known = KIND_KEYS.scriptCondition.filter((key) => cond[key] !== undefined);
+            const [key] = known;
+            if (known.length !== 1 || key === undefined) {
+              say(`${w} must be one of { "all" }, { "any" }, { "top" } or { "is" }`);
+            } else if (key === "is") {
+              const is = cond["is"];
+              const [a, op, b] = Array.isArray(is) ? is : [];
+              if (!Array.isArray(is) || is.length !== 3 || !COMPARE_OPS.includes(op)) {
+                say(`${w}.is must be [a, op, b] with op one of ${COMPARE_OPS.join(" ")}`);
+              } else if (!isOperand(a) || !isOperand(b)) {
+                say(`${w}.is: each side must be ${operandText}`);
+              } else {
+                when.push({ is: [a as ScriptOperand, op as CompareOp, b as ScriptOperand] });
+              }
+            } else {
+              const value = cond[key];
+              if (isValue(value)) {
+                when.push(
+                  key === "all" ? { all: value } : key === "any" ? { any: value } : { top: value },
+                );
+              } else {
+                say(`${w}.${key} must be the value of one of the fixed options`);
+              }
+            }
+          }
+        }
+        const sets: ScriptSet[] = [];
+        if (rule["set"] !== undefined) {
+          for (const [j, entry] of items(
+            rule["set"],
+            `${where}.set`,
+            1,
+            KIND_LIMITS.sets,
+          ).entries()) {
+            const w = `${where}.set[${j}]`;
+            const [name, op, value] = Array.isArray(entry) ? entry : [];
+            if (!Array.isArray(entry) || entry.length !== 3 || !SET_OPS.includes(op)) {
+              say(`${w} must be [variable, op, operand] with op one of ${SET_OPS.join(" ")}`);
+            } else if (typeof name !== "string" || !isVar(name)) {
+              say(`${w}: "${String(name)}" is not a variable of the game`);
+            } else if (!isOperand(value)) {
+              say(`${w}: the operand must be ${operandText}`);
+            } else {
+              sets.push([name, op as SetOp, value as ScriptOperand]);
+            }
+          }
+        }
+        const target = rule["goto"];
+        const goesTo =
+          typeof target === "string" &&
+          (scope.scenes ? scope.scenes.has(target) : KIND_ID.test(target));
+        if (target !== undefined && !goesTo) {
+          say(`${where}.goto must be the id of one of the game's scenes (not the game's own)`);
+        }
+        rules.push({
+          ...(when.length > 0 ? { when } : {}),
+          ...(sets.length > 0 ? { set: sets } : {}),
+          ...(goesTo ? { goto: target } : {}),
+        });
+      }
+    }
+
+    const scenes: SceneDef[] = [];
+    if (isRoot) {
+      const rawScenes = items(script["scenes"], '"script.scenes"', 1, KIND_LIMITS.scenes);
+      const seen = new Set<string>();
+      for (const [i, item] of rawScenes.entries()) {
+        const where = `script.scenes[${i}]`;
+        const sceneId = isRecord(item) ? item["id"] : undefined;
+        if (typeof sceneId === "string") {
+          if (sceneId === id) say(`${where}.id "${sceneId}" is the game's own id`);
+          else if (seen.has(sceneId)) say(`scene id "${sceneId}" appears twice`);
+          seen.add(sceneId);
+        }
+        const read1 = read(item, noRef, strict, problems, `${at}${where}: `, scope);
+        if (read1) scenes.push(read1);
+      }
+    }
+
+    readScript = {
+      ...(isRoot && vars ? { vars } : {}),
+      ...(isRoot ? { scenes } : {}),
+      ...(isRoot && isInt(maxSteps) ? { maxSteps } : {}),
+      ...(isInt(roll) ? { roll } : {}),
+      ...(script["rules"] !== undefined ? { rules } : {}),
+    };
   }
 
   return {
@@ -425,6 +746,7 @@ function read<Ref>(
     ...(timer ? { timer } : {}),
     ...(record === false ? { record } : {}),
     ...(next ? { next } : {}),
+    ...(readScript ? { script: readScript } : {}),
   };
 }
 
@@ -447,24 +769,32 @@ export function checkManifest(
 
 /**
  * A resolved kind as a room stores it, or null for anything that isn't one. Never throws:
- * whatever a client wrote there, the room keeps working.
+ * whatever a client wrote there, the room keeps working. A game comes whole (scenes included);
+ * a kind whose `script` has no `scenes` is one scene of a game on its own ("scene form", see
+ * `sceneOf` in kind-script.ts), whose variable names and gotos can't be checked against the game
+ * here: any well-formed name passes.
  */
 export function parseKind(raw: unknown): ResolvedKind | null {
   const problems: string[] = [];
   const nested =
     (depth: number): RefReader<ResolvedKind> =>
     (inner, at, found) => {
-      if (depth < KIND_LIMITS.depth) return read(inner, nested(depth + 1), false, found, `${at}: `);
-      found.push(`${at} is nested too deep`);
-      return null;
+      if (depth >= KIND_LIMITS.depth) {
+        found.push(`${at} is nested too deep`);
+        return null;
+      }
+      const kind = read(inner, nested(depth + 1), false, found, `${at}: `);
+      if (kind?.script) found.push(`${at} is a scripted kind, which "next" can't lead to`);
+      return kind;
     };
   const kind = read(raw, nested(1), false, problems);
   return kind && problems.length === 0 ? kind : null;
 }
 
 /**
- * Inlines the kinds a manifest's `next` rules name. Null when one is missing or the chain is
- * longer than a room may store (which a loop always is).
+ * Inlines the kinds a manifest's `next` rules name. Null when one is missing, leads to a kind
+ * with `script`, or the chain is longer than a room may store (which a loop always is). A game
+ * (which has no `next`) resolves to itself.
  */
 export function resolveKind(
   kind: KindDef,
@@ -476,7 +806,7 @@ export function resolveKind(
   const next: NextRule<ResolvedKind>[] = [];
   for (const rule of rules) {
     const target = depth < KIND_LIMITS.depth ? find(rule.kind) : undefined;
-    const resolved = target ? resolveKind(target, find, depth + 1) : null;
+    const resolved = target && !target.script ? resolveKind(target, find, depth + 1) : null;
     if (!resolved) return null;
     next.push({ ...rule, kind: resolved });
   }
@@ -585,12 +915,22 @@ export function missingSettings(kind: ResolvedKind, settings: Settings): string[
     .map((field) => field.label);
 }
 
-/** The kind's prompt for this round, with its `{key}` placeholders filled in. */
-export function promptOf(kind: ResolvedKind, settings: Settings): string {
+/**
+ * The kind's prompt for this round, with its `{key}` placeholders filled in: from the `text`
+ * setting `key`, else (a game) from the script variable `key` (`vars`, e.g. `scriptVars`), else
+ * nothing.
+ */
+export function promptOf(
+  kind: ResolvedKind,
+  settings: Settings,
+  vars?: Readonly<Record<string, number>>,
+): string {
   return kind.prompt
     .replace(PLACEHOLDER, (_, key: string) => {
       const value = settings[key];
-      return typeof value === "string" ? value : "";
+      if (typeof value === "string") return value;
+      const number = vars && Object.hasOwn(vars, key) ? vars[key] : undefined;
+      return typeof number === "number" ? String(number) : "";
     })
     .trim();
 }

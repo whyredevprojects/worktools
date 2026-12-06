@@ -50,6 +50,20 @@ export type KindCheck =
 
 const bytes = (text: string): number => new TextEncoder().encode(text).length;
 
+/** A game: its `script` has `scenes`. */
+const isGameManifest = (kind: KindDef): boolean => kind.script?.scenes !== undefined;
+
+/**
+ * A checked manifest's size as its limit counts it, in bytes: a game's minified JSON, any other
+ * kind's canonical text (`canonicalText`).
+ */
+export const manifestSize = (kind: KindDef): number =>
+  bytes(isGameManifest(kind) ? JSON.stringify(kind) : canonicalText(kind));
+
+/** The limit `manifestSize` is held to: KIND_LIMITS.gameBytes for a game, else KIND_LIMITS.bytes. */
+export const manifestBytes = (kind: KindDef): number =>
+  isGameManifest(kind) ? KIND_LIMITS.gameBytes : KIND_LIMITS.bytes;
+
 /** The text Copy JSON gives and the size limit counts: two-space indent. */
 export const canonicalText = (manifest: unknown): string => JSON.stringify(manifest, null, 2);
 
@@ -98,12 +112,10 @@ export function checkCustomKind(
   const checked = checkManifest(manifest);
   if (checked.problems) return { problems: checked.problems, taken: false };
   const { kind } = checked;
-  const size = bytes(canonicalText(kind));
-  if (size > KIND_LIMITS.bytes) {
-    return {
-      problems: [`the JSON is ${size} bytes; the limit is ${KIND_LIMITS.bytes}`],
-      taken: false,
-    };
+  const size = manifestSize(kind);
+  const limit = manifestBytes(kind);
+  if (size > limit) {
+    return { problems: [`the JSON is ${size} bytes; the limit is ${limit}`], taken: false };
   }
 
   const set = setOf(others);
@@ -140,12 +152,12 @@ export function checkCustomKind(
   if (!result || !playable) {
     return { problems: ["a room can't play it (it may be switched off)"], taken: false };
   }
+  // A game has no stages: its own size bounds it, under the game limit
   const resolvedSize = bytes(JSON.stringify(result));
-  if (resolvedSize > LIMITS.kindResolvedBytes) {
+  const resolvedLimit = isGameManifest(kind) ? KIND_LIMITS.gameBytes : LIMITS.kindResolvedBytes;
+  if (resolvedSize > resolvedLimit) {
     return {
-      problems: [
-        `with its stages it is ${resolvedSize} bytes; the limit is ${LIMITS.kindResolvedBytes}`,
-      ],
+      problems: [`with its stages it is ${resolvedSize} bytes; the limit is ${resolvedLimit}`],
       taken: false,
     };
   }

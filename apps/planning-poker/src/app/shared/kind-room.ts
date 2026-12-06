@@ -18,6 +18,12 @@ import { type HistoryEntry, isFiniteNumber, isRecord } from "./room-protocol";
 export const KIND_KEY = "kind";
 /** The kind being played instead, once a `next` rule moved the room on. Cleared by New Round. */
 export const STAGE_KEY = "stage";
+/**
+ * A game's running state (`ScriptState` in kind-script.ts: `{ vars, steps }`), written by the
+ * server only, when it runs a scene's script. Read it with `parseScriptState`; ignored (fresh
+ * start) while `stage` is unset.
+ */
+export const SCRIPT_KEY = "script";
 /** The round's settings (see `parseSettings`), stored as one replaced value. */
 export const SETTINGS_KEY = "settings";
 /**
@@ -94,13 +100,23 @@ export function kindDeadline(kind: ResolvedKind, state: unknown, end: unknown): 
  */
 export const DISABLED_KINDS: readonly string[] = [];
 
+/**
+ * The kill switch for scripted kinds (games, and the scenes a room stores as `stage`): false
+ * makes `roomKind` refuse every kind with `script`, so rooms playing one fall back to the default
+ * kind, as for DISABLED_KINDS.
+ */
+export const SCRIPTS_ENABLED: boolean = true;
+
 const disabled = (kind: ResolvedKind): boolean =>
   DISABLED_KINDS.includes(kind.id) || (kind.next ?? []).some((rule) => disabled(rule.kind));
 
-/** A kind stored in a room, or null for anything a room can't play. */
-export function roomKind(raw: unknown): ResolvedKind | null {
+/**
+ * A kind stored in a room, or null for anything a room can't play. `scripts`: whether kinds
+ * with `script` are playable (SCRIPTS_ENABLED; a parameter for the tests).
+ */
+export function roomKind(raw: unknown, scripts = SCRIPTS_ENABLED): ResolvedKind | null {
   const kind = parseKind(raw);
-  return kind && !disabled(kind) ? kind : null;
+  return kind && !disabled(kind) && (scripts || !kind.script) ? kind : null;
 }
 
 /**
