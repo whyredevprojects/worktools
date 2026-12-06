@@ -16,6 +16,8 @@ export interface ServerInternals {
   armedDeadline: number | null;
   evaluate(): Promise<void>;
   closeRound(cause: unknown): void;
+  /** A game's roll: a whole number from 1 to n. */
+  rng(n: number): number;
 }
 
 export const internals = (server: PlanningPoker): ServerInternals =>
