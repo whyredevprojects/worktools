@@ -46,15 +46,27 @@ import { RoomService } from "../../services/room.service";
             {{ statusMessage() }}
           </span>
           <div slot="end" class="wa-cluster wa-gap-s">
-            <wa-button
-              variant="brand"
-              appearance="filled"
-              [attr.disabled]="canReveal() ? null : ''"
-              (click)="revealAndCopy()"
-            >
-              <wa-icon slot="start" name="eye"></wa-icon>
-              Reveal Votes
-            </wa-button>
+            @if (gameMovesOn()) {
+              <wa-button
+                variant="neutral"
+                appearance="outlined"
+                data-testid="restart-game"
+                (click)="room.newRound()"
+              >
+                <wa-icon slot="start" name="backward-step"></wa-icon>
+                Restart game
+              </wa-button>
+            } @else {
+              <wa-button
+                variant="brand"
+                appearance="filled"
+                [attr.disabled]="canReveal() ? null : ''"
+                (click)="revealAndCopy()"
+              >
+                <wa-icon slot="start" name="eye"></wa-icon>
+                Reveal Votes
+              </wa-button>
+            }
             <wa-button variant="neutral" appearance="outlined" (click)="room.resetRound()">
               <wa-icon slot="start" name="arrow-rotate-left"></wa-icon>
               Reset
@@ -112,6 +124,14 @@ export class ActionBarComponent {
       this.room.canAskServer() &&
       !this.room.ballotLocked() &&
       this.room.missingSettings().length === 0,
+  );
+
+  /**
+   * A game's scene with rules: it moves on by itself, and a Reveal would end the game for
+   * everyone (the server refuses one), so the bar offers to restart the game instead.
+   */
+  readonly gameMovesOn = computed(
+    () => this.room.isGame() && (this.room.kind().script?.rules?.length ?? 0) > 0,
   );
 
   readonly voteCount = computed(() => Object.keys(this.room.ballots()).length);

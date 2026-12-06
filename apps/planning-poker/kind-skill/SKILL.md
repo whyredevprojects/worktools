@@ -225,7 +225,7 @@ never needs it. A game is still one JSON, in one plugin folder or one saved voti
 ### The shape
 
 - The kind itself is the first scene, the **root**. Its `script` holds the game's `vars`, its
-  other `scenes` and, optionally, `maxSteps`.
+  other `scenes` and, optionally, `maxSteps` and `show`.
 - Each entry of `scenes` is a complete kind (every key and check on this page applies) with a
   scene `id` that is unique among the scenes and isn't the root's `id`. A scene's own `script`
   may only have `roll` and `rules`. No scene, root included, has `next`.
@@ -234,7 +234,9 @@ never needs it. A game is still one JSON, in one plugin folder or one saved voti
   order; the first that matches applies its `set`s and goes to its `goto`. The room then plays
   that scene: answers cleared, its prompt, options and results take over. When no rule matches,
   or the matching rule has no `goto`, the round is revealed as usual: the game ends there.
-- **Reveal never runs a script.** It shows the scene being played, as it is, and the game stops.
+- **Reveal never runs a script.** On a scene with `rules` the room offers no Reveal (the server
+  refuses one) but a Restart game button, which is New Round; a scene without rules (an ending)
+  is revealed as usual.
 - **New Round** starts again at the root, with the variables back at their start values.
 - Each `goto` is one step. Once a run has taken `maxSteps` steps, a rule with a `goto` that
   matches does nothing at all (no roll is kept, no `set` applied) and the round is revealed.
@@ -249,6 +251,7 @@ never needs it. A game is still one JSON, in one plugin folder or one saved voti
 | `vars` | root, optional | `{ "name": start }`: 1 to `vars` variables, whole numbers within ±`intMax`. Names are camelCase like a setting's `key`, not `roll`, `votes`, `mean` or `count`, and not the `key` of any setting in the game. |
 | `scenes` | root, required for a game | 1 to `scenes` kinds, as above. A `script` without `scenes` is refused in a `kind.json`. |
 | `maxSteps` | root, optional | 1 to `maxSteps`: how many `goto`s one run may take. Default: 300. |
+| `show` | root, optional | What the room shows of the game's state as badges, in order: variable names and `"roll"` (the last roll, shown once there was one). Leave scratch variables out; `[]` shows nothing. Default: every variable, then `"roll"`. |
 | `roll` | any scene, optional | N, from 2 to `rollMax`: before the rules are tried, draw a whole number from 1 to N into `roll`. Without it, `roll` keeps its last value (0 at the start). |
 | `rules` | any scene, optional | 1 to `scriptRules` rules, first match wins. Needs `closeWhen`. |
 

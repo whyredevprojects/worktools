@@ -186,24 +186,25 @@ describe("a game's scene closing on its own", () => {
     expect(script()).toEqual({ vars: { hp: 3, gold: 1, roll: 1 }, steps: 2 });
   });
 
-  it("SRV-GAME-04: Reveal never runs the script", async () => {
+  it("SRV-GAME-04: Reveal is refused on a scene with rules; an ending reveals as usual", async () => {
     await pick(QUEST);
     await vote("p1", "q-go");
     const rng = rolls(6);
     await reveal("quest");
-    expect(result()?.votes).toEqual({ p1: "q-go" });
+    // Refused: the root moves on by itself, a Reveal would end the game for everyone
+    expect(result()).toBeNull();
     expect(stage()).toBeUndefined();
     expect(script()).toBeUndefined();
+    expect(h.history()).toHaveLength(0);
 
-    await newRound();
-    await both("q-go");
-    await vote("p1", "h-fight");
-    await reveal("hall");
+    await vote("p2", "q-go");
+    await both("h-flee");
+    expect(stage()).toEqual(END);
+    rng.mockClear();
+    await vote("p1", "e-yay");
+    await reveal("end");
     expect(rng).not.toHaveBeenCalled();
-    expect(stage()).toEqual(HALL);
-    expect(result()?.votes).toEqual({ p1: "h-fight", p2: "h-flee" });
-    expect(script()).toEqual({ vars: { hp: 3, gold: 1, roll: 0 }, steps: 1 });
-    expect(timer()).toEqual({ state: "idle", end: null });
+    expect(result()?.votes).toEqual({ p1: "e-yay" });
   });
 
   it("SRV-GAME-05: New Round starts the game over with fresh variables", async () => {
@@ -346,10 +347,10 @@ describe("races", () => {
       JSON.stringify({ type: "close", kind: "quest", round: rnd }),
     );
     await h.clientWrite(() => undefined);
+    // The Reveal is refused (the root has rules); the close moves on, once
     expect(h.history()).toHaveLength(1);
-    expect(result()?.votes).toEqual({ p1: "q-go", p2: "q-go" });
-    expect(stage()).toBeUndefined();
-    expect(script()).toBeUndefined();
+    expect(stage()).toEqual(HALL);
+    expect(result()).toBeNull();
   });
 
   it("SRV-RACE-03: a Reveal racing the close closes once (close first)", async () => {

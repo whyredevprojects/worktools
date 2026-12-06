@@ -53,6 +53,9 @@ test.describe("game smoke: Dungeon Standup @game", () => {
       await expect(hud(page)).toContainText("hp 8");
       await expect(hud(page)).toContainText("coffee 2");
       await expect(hud(page)).toContainText("debt 3");
+      // script.show leaves the scratch variables out
+      await expect(hud(page)).not.toContainText("dmg");
+      await expect(hud(page)).not.toContainText("heads");
       await expect(page.getByTestId("kind-timer")).toBeVisible();
       await expect(page.getByTestId("start-kind-timer")).toHaveCount(0);
     }
@@ -69,7 +72,11 @@ test.describe("game smoke: Dungeon Standup @game", () => {
     await choose(bob, "The Docs Wing");
     await choose(cy, "The Bug Tracker");
     await allSee(all, "The Product Owner floats");
-    for (const page of all) await expect(hud(page)).toContainText("dmg 2");
+    // Mid-game the bar offers Restart game, never Reveal
+    for (const page of all) {
+      await expect(page.getByTestId("restart-game")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Reveal Votes" })).toHaveCount(0);
+    }
 
     await Promise.all(all.map((page) => choose(page, "but why?")));
     await allSee(all, "Five whys later");
@@ -128,7 +135,7 @@ test.describe("game smoke: Dungeon Standup @game", () => {
     await expect(preview.getByTestId("preview-next")).toContainText("Goblins");
     await preview.getByTestId("preview-next").click();
     await expect(preview.locator("app-ballot .prompt")).toContainText("3 Tech Debt Goblins");
-    await expect(preview.getByTestId("script-hud")).toContainText("dmg 1");
+    await expect(preview.getByTestId("script-hud")).not.toContainText("dmg");
     await page.screenshot({ path: pathJoin(SHOTS, "editor-preview.png") });
     await context.close();
   });

@@ -227,6 +227,11 @@ export interface KindScript {
   readonly scenes?: readonly SceneDef[];
   /** Root only: gotos per run of the game; SCRIPT_MAX_STEPS when left out. */
   readonly maxSteps?: number;
+  /**
+   * Root only: what the room shows of the game's state, in order: variables and `roll`. Left
+   * out: every variable, then the last roll.
+   */
+  readonly show?: readonly string[];
   /** At close, before the rules: draw 1..roll into the variable `roll`. */
   readonly roll?: number;
   /** Needs `closeWhen`. The first rule that matches is applied. */
@@ -283,7 +288,7 @@ export const KIND_KEYS = {
   when: ["all", "any"],
   closeWhen: ["all"],
   timer: ["seconds", "autostart"],
-  script: ["vars", "scenes", "maxSteps", "roll", "rules"],
+  script: ["vars", "scenes", "maxSteps", "show", "roll", "rules"],
   scriptRule: ["when", "set", "goto"],
   scriptCondition: ["all", "any", "top", "is"],
 };
@@ -303,7 +308,7 @@ const UNKNOWN_SCOPE: ScriptScope = { vars: null, scenes: null };
 const isInt = (v: unknown): v is number =>
   isNumber(v) && Number.isInteger(v) && Math.abs(v) <= KIND_LIMITS.intMax;
 const isReserved = (name: string): boolean => (SCRIPT_RESERVED as readonly string[]).includes(name);
-const ROOT_ONLY = ["vars", "scenes", "maxSteps"] as const;
+const ROOT_ONLY = ["vars", "scenes", "maxSteps", "show"] as const;
 
 /** A scene can't have `next`: what its rules would name. */
 const noRef: RefReader<never> = (_, at, found) => {
@@ -614,6 +619,19 @@ function read<Ref>(
     ) {
       say(`"script.maxSteps" must be a whole number from 1 to ${KIND_LIMITS.maxSteps}`);
     }
+    const show: string[] = [];
+    if (isRoot && script["show"] !== undefined) {
+      const rawShow = items(script["show"], '"script.show"', 0, KIND_LIMITS.vars + 1);
+      for (const [i, name] of rawShow.entries()) {
+        if (typeof name !== "string" || !(name === "roll" || isVar(name))) {
+          say(`script.show[${i}] must be a variable of the game or "roll"`);
+        } else if (show.includes(name)) {
+          say(`"script.show": "${name}" appears twice`);
+        } else {
+          show.push(name);
+        }
+      }
+    }
 
     /** A number or a name the script can read, in this scene. */
     const isOperand = (v: unknown): boolean => {
@@ -723,6 +741,7 @@ function read<Ref>(
       ...(isRoot && vars ? { vars } : {}),
       ...(isRoot ? { scenes } : {}),
       ...(isRoot && isInt(maxSteps) ? { maxSteps } : {}),
+      ...(isRoot && script["show"] !== undefined ? { show } : {}),
       ...(isInt(roll) ? { roll } : {}),
       ...(script["rules"] !== undefined ? { rules } : {}),
     };

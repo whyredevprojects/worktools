@@ -1,7 +1,7 @@
 // The action bar for kinds other than point voting (action-bar.spec.ts pins that one).
 import { TestBed } from "@angular/core/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { GATE, MOOD, POLL, POLL_SETTINGS, SIZE } from "../../../testing/kinds";
+import { GAME, GATE, MOOD, POLL, POLL_SETTINGS, SIZE } from "../../../testing/kinds";
 import { createRoomServiceStub, type RoomServiceStub } from "../../../testing/room-service-stub";
 import { POINTS } from "../../kinds/core";
 import { RoomService } from "../../services/room.service";
@@ -20,6 +20,16 @@ beforeEach(() => {
 });
 
 describe("ActionBarComponent with a kind", () => {
+  it("AB-G-01: a game's scene with rules offers Restart game, not Reveal", () => {
+    stub.kind.set(GAME);
+    expect(create().gameMovesOn()).toBe(true);
+    stub.kind.set(MOOD);
+    expect(create().gameMovesOn()).toBe(false);
+    // An ending (no rules) reveals as usual
+    stub.kind.set({ ...GAME, script: { ...GAME.script, rules: undefined } });
+    expect(create().gameMovesOn()).toBe(false);
+  });
+
   it("AB-K-01: only votes for the round's options are counted", () => {
     stub.kind.set(MOOD);
     stub.votes.set({ p1: "up", p2: "5" });

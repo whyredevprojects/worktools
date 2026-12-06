@@ -1,6 +1,7 @@
 // A game's variables as badges (script-hud.ts).
 import { type ComponentFixture, TestBed } from "@angular/core/testing";
 import { beforeEach, describe, expect, it } from "vitest";
+import { GAME } from "../../../testing/kinds";
 import { createRoomServiceStub, type RoomServiceStub } from "../../../testing/room-service-stub";
 import { RoomService } from "../../services/room.service";
 import { ScriptHudComponent } from "./script-hud";
@@ -25,6 +26,7 @@ beforeEach(() => {
 
 describe("ScriptHudComponent", () => {
   it("HUD-01: the declared variables in order; the roll only once there was one", () => {
+    stub.kind.set(GAME);
     stub.scriptVars.set({ hp: 3, gold: 0, roll: 0 });
     render();
     expect(badges()).toEqual(["hp 3", "gold 0"]);
@@ -38,8 +40,16 @@ describe("ScriptHudComponent", () => {
   });
 
   it("HUD-02: nothing to show, no row", () => {
-    stub.scriptVars.set({ roll: 0 });
+    stub.kind.set({ ...GAME, script: { ...GAME.script, show: [] } });
+    stub.scriptVars.set({ hp: 3, gold: 0, roll: 4 });
     render();
     expect(el.querySelector("[data-testid=script-hud]")).toBeNull();
+  });
+
+  it("HUD-03: script.show picks what shows, in its order", () => {
+    stub.kind.set({ ...GAME, script: { ...GAME.script, show: ["roll", "gold"] } });
+    stub.scriptVars.set({ hp: 3, gold: 7, roll: 2 });
+    render();
+    expect(badges()).toEqual(["2", "gold 7"]);
   });
 });

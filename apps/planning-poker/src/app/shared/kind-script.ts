@@ -25,7 +25,7 @@ function sceneScript(script: KindScript | undefined): KindScript {
 }
 
 /**
- * The game's root in scene form: the root without `vars`, `scenes` and `maxSteps`, as the
+ * The game's root in scene form: the root without `vars`, `scenes`, `maxSteps` and `show`, as the
  * `stage` key would hold it. (A room plays the root while `stage` is unset; this is for code
  * that wants every scene in one form.)
  */
@@ -95,6 +95,26 @@ export function scriptVars(
 ): Readonly<Record<string, number>> {
   const fresh = stageRaw === undefined || stageRaw === null;
   return (fresh ? initialScriptState(game) : parseScriptState(game, raw)).vars;
+}
+
+/** One badge of a game's state, as the room shows it. */
+export interface HudItem {
+  readonly name: string;
+  readonly value: number;
+}
+
+/**
+ * What the room shows of a game's state (`vars` as `scriptVars` gives them): the names of the
+ * game's `script.show` in its order, or every variable then `roll`. A roll shows only once there
+ * was one (it is 0 before).
+ */
+export function hudItems(game: ResolvedKind, vars: Readonly<Record<string, number>>): HudItem[] {
+  const names = game.script?.show ?? [...Object.keys(game.script?.vars ?? {}), "roll"];
+  return names.flatMap((name) => {
+    const value = vars[name];
+    if (value === undefined || (name === "roll" && value === 0)) return [];
+    return [{ name, value }];
+  });
 }
 
 /** What the conditions and operands read about the round's ballots. */

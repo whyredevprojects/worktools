@@ -1042,6 +1042,7 @@ const GAME = {
     vars: { hp: 3, gold: 0 },
     scenes: [HALL, END],
     maxSteps: 50,
+    show: ["hp", "roll"],
     roll: 6,
     rules: [
       { when: [{ top: "s0-go" }], set: [["gold", "+", "roll"]], goto: "hall" },
@@ -1118,6 +1119,19 @@ describe("scripted kinds: the manifest check", () => {
       settings: [{ key: "item", label: "Item", type: "text", optional: true }],
     };
     expect(problemsOf(withSetting)).toEqual(['"timer.autostart" can\'t go with "settings"']);
+  });
+
+  it("KIND-S12: script.show names variables or roll, once each, on the root only", () => {
+    expect(manifest(gameWith((g) => (g.script.show = []))).script?.show).toEqual([]);
+    expect(problemsOf(gameWith((g) => (g.script.show = ["mana"])))).toEqual([
+      'script.show[0] must be a variable of the game or "roll"',
+    ]);
+    expect(problemsOf(gameWith((g) => (g.script.show = ["hp", "hp"])))).toEqual([
+      '"script.show": "hp" appears twice',
+    ]);
+    expect(problemsOf(gameWith((g) => (g.script.scenes[0].script = { show: ["hp"] })))).toEqual([
+      'script.scenes[0]: "script.show": only the game itself (not a scene) may have it',
+    ]);
   });
 
   it.each<[string, (g: Loose) => void, string]>([
@@ -1390,6 +1404,7 @@ describe("scripted kinds: the manifest check", () => {
         id: `end${i}`,
       }));
       g.script.maxSteps = L.maxSteps;
+      g.script.show = [...Object.keys(g.script.vars), "roll"];
       g.script.roll = L.rollMax;
       g.script.rules = Array.from({ length: L.scriptRules }, () => ({
         when: Array(L.conditions).fill({ is: ["v0", "<", L.intMax] }),
@@ -1420,8 +1435,8 @@ describe("scripted kinds: resolving and stored kinds", () => {
     const hall = { ...HALL, prompt: `${"x".repeat(250)} {hp} {anything}` };
     expect(parseKind(hall)).toEqual(hall);
     expect(parseKind({ ...END, script: {} })).toEqual({ ...END, script: {} });
-    // The root in scene form: no vars, scenes or maxSteps
-    const { vars: _v, scenes: _s, maxSteps: _m, ...rootScript } = GAME.script;
+    // The root in scene form: no vars, scenes, maxSteps or show
+    const { vars: _v, scenes: _s, maxSteps: _m, show: _h, ...rootScript } = GAME.script;
     const root = { ...GAME, script: rootScript };
     expect(parseKind(root)).toEqual(root);
     // Badly formed names are still refused, and root-only keys need scenes
@@ -1432,6 +1447,7 @@ describe("scripted kinds: resolving and stored kinds", () => {
     expect(parseKind({ ...HALL, script: { rules: [{ set: [["votes", "=", 1]] }] } })).toBeNull();
     expect(parseKind({ ...HALL, script: { ...HALL.script, vars: { hp: 1 } } })).toBeNull();
     expect(parseKind({ ...HALL, script: { ...HALL.script, maxSteps: 3 } })).toBeNull();
+    expect(parseKind({ ...HALL, script: { ...HALL.script, show: ["hp"] } })).toBeNull();
     // A stand-alone scene is no manifest
     expect(problemsOf(HALL)).toContain('"script" needs "scenes": a script makes the kind a game');
   });

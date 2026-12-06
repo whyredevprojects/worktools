@@ -33,7 +33,13 @@ import {
   type SettingValue,
   summarize,
 } from "../shared/kind";
-import { initialScriptState, isGame, runScript, type ScriptState } from "../shared/kind-script";
+import {
+  hudItems,
+  initialScriptState,
+  isGame,
+  runScript,
+  type ScriptState,
+} from "../shared/kind-script";
 
 const YOU = "you";
 const ANA = "ana";
@@ -61,6 +67,10 @@ export class PreviewRoom {
   /** The game's state: at the start of the scene, then, once its script ran, after it. */
   readonly scriptState = signal<ScriptState | null>(null);
   readonly scriptVars = computed(() => this.scriptState()?.vars ?? {});
+  readonly scriptHud = computed(() => {
+    const game = this.game();
+    return game ? hudItems(game, this.scriptVars()) : [];
+  });
   /** The scene the game's script moved on to when this round closed on its own, if any. */
   readonly scriptNext = signal<ResolvedKind | null>(null);
   /** Dice for `script.roll`: a whole number from 1 to n. Tests replace it. */

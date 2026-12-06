@@ -33,7 +33,7 @@ import {
   TIMER_PAUSED_KEY,
   TIMER_STATE_KEY,
 } from "../shared/kind-room";
-import { isGame, scriptVars } from "../shared/kind-script";
+import { hudItems, isGame, scriptVars } from "../shared/kind-script";
 import { type ClientMessage, type HistoryEntry, parseServerMessage } from "../shared/room-protocol";
 import { anonymousRoomName, CLOSE_CODES, PARTY, type TeamKindDto } from "../shared/team-api";
 import {
@@ -149,6 +149,10 @@ export class RoomService {
    */
   readonly scriptVars = computed<Readonly<Record<string, number>>>(() =>
     this.isGame() ? scriptVars(this.pickedKind(), this.stageRaw(), this.scriptRaw()) : {},
+  );
+  /** What the room shows of the game's state (its `script.show`; see `hudItems`). */
+  readonly scriptHud = computed(() =>
+    this.isGame() ? hudItems(this.pickedKind(), this.scriptVars()) : [],
   );
   /** The room never picked a (playable) kind, so it plays the default kind. */
   readonly usingDefaultKind = computed(() => roomKind(this.kindRaw()) === null);

@@ -18,7 +18,12 @@ A kind without `script` behaves byte-for-byte as before.
   `closeWhen`, or its countdown running out), it runs the scene's `script`: draw the roll,
   pick the first matching rule, apply its `set`s, then `goto` the named scene. No rule
   matches, or the rule has no `goto`: the round is revealed as usual (the game ends there).
-- **Reveal never runs a script**, exactly as Reveal never follows `next` today.
+- **Reveal never runs a script**, exactly as Reveal never follows `next` today. On a scene
+  with `rules` the server refuses a Reveal (it would end the game for everyone) and the action
+  bar shows **Restart game** (New Round) instead; a scene without rules is revealed as usual.
+- `script.show` (root only, optional): the names shown as badges, in order, from the declared
+  variables and `roll` (shown once it is above 0); `[]` shows none. Default: every variable,
+  then `roll`. `hudItems(game, vars)` in `kind-script.ts`.
 - **New Round** goes back to the root with fresh variables (it already clears `stage`).
 - Every transition is one `closeRound` call caused by votes or an alarm. There is no
   synchronous goto chain, so there is no interpreter loop to guard; `maxSteps` bounds runaway

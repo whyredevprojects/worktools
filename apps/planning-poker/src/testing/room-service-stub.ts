@@ -14,7 +14,7 @@ import {
   summarize,
 } from "../app/shared/kind";
 import { kindDeadline } from "../app/shared/kind-room";
-import { isGame } from "../app/shared/kind-script";
+import { hudItems, isGame } from "../app/shared/kind-script";
 import type { TeamKindDto } from "../app/shared/team-api";
 
 /** Writable-signal stand-in for RoomService, for component tests. */
@@ -26,6 +26,7 @@ export function createRoomServiceStub() {
   // The kind and what RoomService derives from it, through the same functions
   const kind = signal<ResolvedKind>(POINTS);
   const settings = signal<Settings>({});
+  const scriptVars = signal<Readonly<Record<string, number>>>({});
   const ballots = computed(() => roundBallots(kind(), settings(), votes(), uniquePlayers()));
   const phase = signal<"voting" | "revealed">("voting");
   const timerState = signal<"idle" | "running" | "paused">("idle");
@@ -42,7 +43,8 @@ export function createRoomServiceStub() {
     usingDefaultKind: signal(true),
     isGame: computed(() => isGame(kind())),
     /** A game's variables (RoomService reads them from the doc); tests set them. */
-    scriptVars: signal<Readonly<Record<string, number>>>({}),
+    scriptVars,
+    scriptHud: computed(() => (isGame(kind()) ? hudItems(kind(), scriptVars()) : [])),
     settings,
     kindRev: signal(0),
     options: computed(() => optionsOf(kind(), settings())),

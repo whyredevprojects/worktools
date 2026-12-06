@@ -364,6 +364,8 @@ export class PlanningPoker extends YServer<Env> {
     const kind = this.playedKind() ?? DEFAULT_KIND;
     const round = roundId(this.session.get(ROUND_KEY));
     if (typeof cause === "object" && (cause.kind !== kind.id || cause.round !== round)) return;
+    // A game's scene with rules moves on by itself: a Reveal would end the game for everyone
+    if (typeof cause === "object" && kind.script?.rules?.length && this.game()) return;
     if (cause === "auto") {
       if (!kind.closeWhen) return;
       // A countdown kind's round can't close before it starts (its ballot is locked till then)
