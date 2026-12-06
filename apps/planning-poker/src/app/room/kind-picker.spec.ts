@@ -2,12 +2,13 @@
 // types (minus whatever a team turned off).
 import { type ComponentFixture, TestBed } from "@angular/core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHECK, MOOD, POLL, SIZE } from "../../testing/kinds";
+import { CHECK, GAME, MOOD, POLL, SIZE } from "../../testing/kinds";
 import { createRoomServiceStub, type RoomServiceStub } from "../../testing/room-service-stub";
 import { POINTS } from "../kinds/core";
 import { loadPluginKinds } from "../kinds/registry";
 import { RoomService } from "../services/room.service";
 import type { ResolvedKind } from "../shared/kind";
+import { sceneOf } from "../shared/kind-script";
 import type { TeamKindDto, TeamKindsDto } from "../shared/team-api";
 import { RoomViewComponent } from "./room-view";
 
@@ -149,6 +150,34 @@ describe("what a kind adds to the room", () => {
     stub.phase.set("revealed");
     fixture.detectChanges();
     expect(has("app-timer")).toBe(false);
+  });
+
+  it("PICK-G1: a game shows its variables; any other kind doesn't", () => {
+    render();
+    expect(has("app-script-hud")).toBe(false);
+    stub.kind.set(GAME);
+    fixture.detectChanges();
+    expect(has("app-script-hud")).toBe(true);
+  });
+
+  it("PICK-G2: an autostart countdown has no Start: it says it is starting", () => {
+    const chest = sceneOf(GAME, "chest");
+    if (!chest) throw new Error("no chest");
+    stub.kind.set(chest);
+    render();
+    expect(has("[data-testid=kind-timer]")).toBe(true);
+    expect(has("[data-testid=start-kind-timer]")).toBe(false);
+    expect(text(el.querySelector("[data-testid=kind-timer-starting]") ?? el)).toBe("Starting…");
+    stub.connected.set(false);
+    fixture.detectChanges();
+    expect(text(el.querySelector("[data-testid=kind-timer-starting]") ?? el)).toBe("Connecting…");
+    // Once the server started it: the countdown alone
+    stub.connected.set(true);
+    stub.timerState.set("running");
+    stub.timerEndTime.set(Date.now() + 5000);
+    fixture.detectChanges();
+    expect(has("[data-testid=kind-timer-starting]")).toBe(false);
+    expect(has("[data-testid=kind-timer]")).toBe(true);
   });
 
   it("PICK-14: a kind's timer can't start before its settings are filled in", () => {

@@ -4,8 +4,18 @@ import { TestBed } from "@angular/core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Y from "yjs";
 import { FakeProvider, fakeProviderFactory } from "../../testing/fake-provider";
-import { CHECK, CHECK_SETTINGS, GATE, MOOD, POLL, POLL_SETTINGS, SIZE } from "../../testing/kinds";
+import {
+  CHECK,
+  CHECK_SETTINGS,
+  GAME,
+  GATE,
+  MOOD,
+  POLL,
+  POLL_SETTINGS,
+  SIZE,
+} from "../../testing/kinds";
 import { DEFAULT_KIND, POINTS } from "../kinds/core";
+import { sceneOf } from "../shared/kind-script";
 import type { HistoryEntry } from "../shared/room-protocol";
 import { RoomService, Y_PROVIDER_FACTORY } from "./room.service";
 
@@ -374,5 +384,49 @@ describe("saved voting types and kindRev", () => {
     expect(svc.kindRev()).toBe(15);
     svc.newRound();
     expect(svc.pickedKind().title).toBe("Mood v15");
+  });
+});
+
+describe("a game (scripted kind)", () => {
+  it("SVC-GAME-01: its variables: start values on the root, then what the server stored", () => {
+    expect(svc.isGame()).toBe(false);
+    expect(svc.scriptVars()).toEqual({});
+    p.remote((d) => {
+      session(d).set("kind", GAME);
+      // A state left from an earlier run doesn't show while the root is played (fresh start)
+      session(d).set("script", { vars: { hp: 1, gold: 9, roll: 2 }, steps: 4 });
+    });
+    expect(svc.isGame()).toBe(true);
+    expect(svc.scriptVars()).toEqual({ hp: 3, gold: 0, roll: 0 });
+    p.remote((d) => {
+      session(d).set("stage", sceneOf(GAME, "chest"));
+      session(d).set("script", { vars: { hp: 3, gold: 4, roll: 4 }, steps: 1 });
+    });
+    expect(svc.kind().id).toBe("chest");
+    expect(svc.isGame()).toBe(true);
+    expect(svc.scriptVars()).toEqual({ hp: 3, gold: 4, roll: 4 });
+    svc.newRound();
+    expect(svc.scriptVars()).toEqual({ hp: 3, gold: 0, roll: 0 });
+    svc.selectKind(MOOD);
+    expect(svc.isGame()).toBe(false);
+    expect(svc.scriptVars()).toEqual({});
+  });
+
+  it("SVC-GAME-02: an autostart countdown: locked until the server starts it; Start does nothing", () => {
+    p.remote((d) => {
+      session(d).set("kind", GAME);
+      session(d).set("stage", sceneOf(GAME, "chest"));
+    });
+    expect(svc.kind().timer?.autostart).toBe(true);
+    expect(svc.ballotLocked()).toBe(true);
+    svc.startKindTimer();
+    expect(session().get("timerState")).not.toBe("running");
+    expect(svc.ballotLocked()).toBe(true);
+    p.remote((d) => {
+      session(d).set("timerState", "running");
+      session(d).set("timerEndTime", T0 + 5000);
+    });
+    expect(svc.ballotLocked()).toBe(false);
+    expect(svc.kindDeadline()).toBe(T0 + 5000);
   });
 });

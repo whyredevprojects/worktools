@@ -102,3 +102,60 @@ export const CHECK = kindOf({
   timer: { seconds: 60 },
 });
 export const CHECK_SETTINGS: Settings = { item: "Login page" };
+
+const sceneBase = {
+  schema: 1,
+  ballot: "radios",
+  visibility: "live",
+  results: { layout: "per-person", stat: "none" },
+} as const;
+
+/**
+ * A small game (docs/planning-poker/scripted-kinds.md): the root rolls a die; most chose to open
+ * the door: gold + roll, on to the chest (an autostart countdown), then the end. Else: HP − 1,
+ * game over.
+ */
+export const GAME = kindOf({
+  ...sceneBase,
+  id: "quest",
+  title: "Quest",
+  prompt: "HP {hp}, gold {gold}. A door.",
+  options: [
+    { value: "q-go", label: "Open it" },
+    { value: "q-run", label: "Run" },
+  ],
+  closeWhen: "all-answered",
+  script: {
+    vars: { hp: 3, gold: 0 },
+    roll: 6,
+    rules: [
+      { when: { top: "q-go" }, set: [["gold", "+", "roll"]], goto: "chest" },
+      { set: [["hp", "-", 1]] },
+    ],
+    scenes: [
+      {
+        ...sceneBase,
+        id: "chest",
+        title: "Chest",
+        prompt: "You rolled {roll}. A chest!",
+        options: [
+          { value: "c-take", label: "Take it" },
+          { value: "c-leave", label: "Leave it" },
+        ],
+        closeWhen: "all-answered",
+        timer: { seconds: 5, autostart: true },
+        script: { rules: [{ goto: "end" }] },
+      },
+      {
+        ...sceneBase,
+        id: "end",
+        title: "The end",
+        prompt: "The end. Gold {gold}.",
+        options: [
+          { value: "e-yay", label: "Yay" },
+          { value: "e-meh", label: "Meh" },
+        ],
+      },
+    ],
+  },
+});

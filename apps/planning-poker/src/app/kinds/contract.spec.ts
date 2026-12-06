@@ -23,6 +23,7 @@ import {
   summarize,
 } from "../shared/kind";
 import { DISABLED_KINDS, roomKind, roundEntry } from "../shared/kind-room";
+import { isGame } from "../shared/kind-script";
 import { DEFAULT_KIND, POINTS } from "./core";
 import points from "./core/points.json";
 import { PLUGIN_KINDS } from "./plugins.generated";
@@ -138,7 +139,9 @@ describe.each(playable.map((kind) => [kind.id, kind] as const))("kind %s", (_, k
 
   it("CONTRACT-06: survives a room: stored and read back, it is the same kind", () => {
     expect(parseKind(JSON.parse(JSON.stringify(kind)))).toEqual(kind);
-    expect(JSON.stringify(kind).length).toBeLessThan(16_384);
+    // A game is one manifest with all its scenes, held to its own limit (minified)
+    const limit = isGame(kind) ? KIND_LIMITS.gameBytes : 16_384;
+    expect(JSON.stringify(kind).length).toBeLessThan(limit);
   });
 
   it("CONTRACT-07: can be voted on once its form is filled in", () => {

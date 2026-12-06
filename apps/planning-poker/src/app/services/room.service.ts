@@ -26,12 +26,14 @@ import {
   revealedResult,
   roomKind,
   roundId,
+  SCRIPT_KEY,
   SETTINGS_KEY,
   STAGE_KEY,
   TIMER_END_KEY,
   TIMER_PAUSED_KEY,
   TIMER_STATE_KEY,
 } from "../shared/kind-room";
+import { isGame, scriptVars } from "../shared/kind-script";
 import { type ClientMessage, type HistoryEntry, parseServerMessage } from "../shared/room-protocol";
 import { anonymousRoomName, CLOSE_CODES, PARTY, type TeamKindDto } from "../shared/team-api";
 import {
@@ -126,6 +128,8 @@ export class RoomService {
   private readonly kindRaw = signal<unknown>(undefined);
   private readonly stageRaw = signal<unknown>(undefined);
   private readonly settingsRaw = signal<unknown>(undefined);
+  /** A game's running state as the server stored it (`SCRIPT_KEY`). */
+  private readonly scriptRaw = signal<unknown>(undefined);
   /**
    * The `rev` of the saved voting type the room picked (`TeamKindDto.rev`), 0 for any other kind.
    * New Round takes a newer version of it from `kindList` (custom-kinds-ux.md, section 6).
@@ -137,6 +141,15 @@ export class RoomService {
   readonly pickedKind = computed(() => roomKind(this.kindRaw()) ?? DEFAULT_KIND);
   /** The kind being played: the picked one, or the one its `next` rules led to. */
   readonly kind = computed(() => playedKind(this.kindRaw(), this.stageRaw()) ?? DEFAULT_KIND);
+  /** The picked kind is a game (its `script` has scenes; docs/planning-poker/scripted-kinds.md). */
+  readonly isGame = computed(() => isGame(this.pickedKind()));
+  /**
+   * A game's variables (declared ones in order, then `roll`): the start values while the room
+   * plays the root, else what the server stored. Empty for any other kind.
+   */
+  readonly scriptVars = computed<Readonly<Record<string, number>>>(() =>
+    this.isGame() ? scriptVars(this.pickedKind(), this.stageRaw(), this.scriptRaw()) : {},
+  );
   /** The room never picked a (playable) kind, so it plays the default kind. */
   readonly usingDefaultKind = computed(() => roomKind(this.kindRaw()) === null);
   readonly settings = computed(() => parseSettings(this.kind(), this.settingsRaw()));
@@ -164,7 +177,10 @@ export class RoomService {
   readonly kindDeadline = computed(() =>
     kindDeadline(this.kind(), this.timerState(), this.timerEndTime()),
   );
-  /** A kind with a `timer`: nobody can vote until someone starts the countdown. */
+  /**
+   * A kind with a `timer`: nobody can vote until its countdown runs (someone presses Start, or,
+   * with `timer.autostart`, the server starts it).
+   */
   readonly ballotLocked = computed(
     () => !!this.kind().timer && this.phase() === "voting" && this.kindDeadline() === null,
   );
@@ -323,6 +339,7 @@ export class RoomService {
       this.kindRaw.set(sessionMap.get(KIND_KEY));
       this.stageRaw.set(sessionMap.get(STAGE_KEY));
       this.settingsRaw.set(sessionMap.get(SETTINGS_KEY));
+      this.scriptRaw.set(sessionMap.get(SCRIPT_KEY));
       const rev = sessionMap.get(KIND_REV_KEY);
       this.kindRev.set(typeof rev === "number" ? rev : 0);
       // Seen live: revealed by a change after this client's first sync (the sync itself brings
@@ -419,6 +436,7 @@ export class RoomService {
     this.kindRaw.set(undefined);
     this.stageRaw.set(undefined);
     this.settingsRaw.set(undefined);
+    this.scriptRaw.set(undefined);
     this.kindRev.set(0);
     this.kindList = [];
     this.serverOffset.set(0);
@@ -670,12 +688,13 @@ export class RoomService {
   /**
    * Starts the countdown of a kind with a `timer` (unlocking the ballot), on the server's clock
    * as this client estimates it; the server closes the round when it runs out. Votes cast before
-   * it started (by an older client) don't count.
+   * it started (by an older client) don't count. Does nothing for `timer.autostart`: the server
+   * starts that one.
    */
   startKindTimer(): void {
     const doc = this.doc;
     const timer = this.kind().timer;
-    if (!doc || !timer || !this.ballotLocked() || !this.canAskServer()) return;
+    if (!doc || !timer || timer.autostart || !this.ballotLocked() || !this.canAskServer()) return;
     if (this.missingSettings().length > 0) return;
     doc.transact(() => {
       const votesMap = doc.getMap("votes");

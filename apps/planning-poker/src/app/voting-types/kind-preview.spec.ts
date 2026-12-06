@@ -1,7 +1,7 @@
 // The preview (kind-preview.ts): three made-up voters on an in-memory room.
 import { TestBed } from "@angular/core/testing";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CHECK, CHECK_SETTINGS, GATE, POLL, SIZE } from "../../testing/kinds";
+import { CHECK, CHECK_SETTINGS, GAME, GATE, POLL, SIZE } from "../../testing/kinds";
 import { KindPreviewComponent, PreviewRoom } from "./kind-preview";
 
 let room: PreviewRoom;
@@ -85,5 +85,66 @@ describe("KindPreviewComponent", () => {
     expect(room.phase()).toBe("voting");
     room.reveal();
     expect(room.ballots()).toEqual({ ana: "no", you: "yes", ben: "yes" });
+  });
+
+  it("PREV-G1: a game plays locally: the script runs when a scene closes on its own", () => {
+    const fixture = render(GAME);
+    const c = fixture.componentInstance;
+    room.rng = (n) => (n === 6 ? 4 : 1);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(room.isGame()).toBe(true);
+    expect(room.scriptVars()).toEqual({ hp: 3, gold: 0, roll: 0 });
+    expect(el.querySelector("app-script-hud")).not.toBeNull();
+    // Ana opens the door, so do you; Ben runs: "open" is the top answer
+    room.vote("q-go");
+    room.answerForBen();
+    fixture.detectChanges();
+    expect(room.phase()).toBe("revealed");
+    expect(room.scriptVars()).toEqual({ hp: 3, gold: 4, roll: 4 });
+    const chest = c.next();
+    expect(chest?.id).toBe("chest");
+    el.querySelector<HTMLElement>("[data-testid=preview-next]")?.click();
+    fixture.detectChanges();
+    expect(room.kind()?.id).toBe("chest");
+    // Its countdown starts itself: no Start, the ballot is open, "Time's up" closes it
+    expect(room.ballotLocked()).toBe(false);
+    expect(el.querySelector("[data-testid=preview-start-timer]")).toBeNull();
+    room.reveal(true);
+    fixture.detectChanges();
+    expect(c.next()?.id).toBe("end");
+    c.follow(c.next() as NonNullable<ReturnType<typeof c.next>>);
+    fixture.detectChanges();
+    expect(room.kind()?.id).toBe("end");
+    expect(c.stages()).toHaveLength(3);
+    // Back restores the state the scene started with
+    c.back();
+    c.back();
+    expect(room.kind()).toBe(GAME);
+    expect(room.scriptVars()).toEqual({ hp: 3, gold: 0, roll: 0 });
+  });
+
+  it("PREV-G2: Reveal ends the game without running the script; New round starts it afresh", () => {
+    const fixture = render(GAME);
+    const c = fixture.componentInstance;
+    room.rng = () => {
+      throw new Error("rng called");
+    };
+    room.reveal();
+    fixture.detectChanges();
+    expect(c.next()).toBeNull();
+    expect(room.scriptVars()).toEqual({ hp: 3, gold: 0, roll: 0 });
+    // No majority to open the door: hp − 1, and the game ends there
+    room.rng = () => 2;
+    c.newRound();
+    room.vote("q-run");
+    room.answerForBen();
+    fixture.detectChanges();
+    expect(room.phase()).toBe("revealed");
+    expect(room.scriptVars()).toEqual({ hp: 2, gold: 0, roll: 2 });
+    expect(c.next()).toBeNull();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector("[data-testid=preview-game-over]")).not.toBeNull();
+    c.newRound();
+    expect(room.scriptVars()).toEqual({ hp: 3, gold: 0, roll: 0 });
   });
 });
