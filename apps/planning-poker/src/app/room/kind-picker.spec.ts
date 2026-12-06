@@ -164,10 +164,16 @@ describe("what a kind adds to the room", () => {
     const chest = sceneOf(GAME, "chest");
     if (!chest) throw new Error("no chest");
     stub.kind.set(chest);
+    // Only an observer here: the server waits for someone who votes
+    stub.uniquePlayers.set([{ name: "Obs", peerId: "o", observer: true }]);
     render();
     expect(has("[data-testid=kind-timer]")).toBe(true);
     expect(has("[data-testid=start-kind-timer]")).toBe(false);
-    expect(text(el.querySelector("[data-testid=kind-timer-starting]") ?? el)).toBe("Starting…");
+    const starting = (): string => text(el.querySelector("[data-testid=kind-timer-starting]") ?? el);
+    expect(starting()).toBe("Starts when someone votes");
+    stub.uniquePlayers.set([{ name: "Ann", peerId: "a" }]);
+    fixture.detectChanges();
+    expect(starting()).toBe("Starting…");
     stub.connected.set(false);
     fixture.detectChanges();
     expect(text(el.querySelector("[data-testid=kind-timer-starting]") ?? el)).toBe("Connecting…");

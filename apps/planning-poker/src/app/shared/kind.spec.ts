@@ -1038,7 +1038,6 @@ const GAME = {
   visibility: "live",
   results: { layout: "per-person", stat: "none" },
   closeWhen: "all-answered",
-  timer: { seconds: 20, autostart: true },
   script: {
     vars: { hp: 3, gold: 0 },
     scenes: [HALL, END],
@@ -1113,6 +1112,12 @@ describe("scripted kinds: the manifest check", () => {
     expect(problemsOf(timer({ seconds: 30, autostart: false }))).toEqual([
       '"timer.autostart" can only be true',
     ]);
+    // It would start (and lock the form) before anyone could fill the form in
+    const withSetting = {
+      ...timer({ seconds: 30, autostart: true }),
+      settings: [{ key: "item", label: "Item", type: "text", optional: true }],
+    };
+    expect(problemsOf(withSetting)).toEqual(['"timer.autostart" can\'t go with "settings"']);
   });
 
   it.each<[string, (g: Loose) => void, string]>([

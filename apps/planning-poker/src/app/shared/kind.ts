@@ -571,6 +571,9 @@ function read<Ref>(
       say(`"timer.seconds" must be a whole number from ${timerMin} to ${timerMax}`);
     } else if (closeWhen === undefined) {
       say('"timer" needs "closeWhen"');
+    } else if (autostart === true && rawSettings.length > 0) {
+      // The countdown starts before anyone could fill the form in, and locks it while it runs
+      say('"timer.autostart" can\'t go with "settings"');
     } else {
       timer = { seconds, ...(autostart === true ? { autostart } : {}) };
     }

@@ -144,7 +144,11 @@ import { VotingHistoryComponent } from "./voting-history/voting-history";
           >
             @if (room.ballotLocked() && timer.autostart) {
               <span slot="end" class="hint" data-testid="kind-timer-starting">{{
-                room.canAskServer() ? 'Starting…' : 'Connecting…'
+                !room.canAskServer()
+                  ? 'Connecting…'
+                  : hasVoter()
+                    ? 'Starting…'
+                    : 'Starts when someone votes'
               }}</span>
             } @else if (room.ballotLocked()) {
               <div slot="end" class="wa-cluster wa-gap-s" style="align-items: center">
@@ -353,6 +357,10 @@ export class RoomViewComponent {
     () => this.room.missingSettings().length === 0 && this.room.canAskServer(),
   );
 
+  /** Someone connected who votes: the server starts an `autostart` countdown only then. */
+  readonly hasVoter = computed(() =>
+    this.room.uniquePlayers().some((p) => !p.offline && !p.observer),
+  );
   readonly timerHint = computed(() => {
     const missing = this.room.missingSettings();
     if (missing.length > 0) return `Fill in ${missing.join(", ")} to start.`;

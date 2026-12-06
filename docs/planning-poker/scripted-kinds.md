@@ -99,7 +99,8 @@ variable of the same name (the check refuses such a clash anyway).
 `"timer": { "seconds": N, "autostart": true }`: the server starts the countdown itself as soon
 as the round is being voted on and someone is connected; nobody presses Start. With
 `autostart`, `seconds` may be 3–600 (otherwise 10–600 as today). It is a general kind feature,
-not only for games. When the countdown runs out with nobody connected, the server records
+not only for games. It can't go with `settings`: the countdown would start, and lock the
+form, before anyone could fill it in. When the countdown runs out with nobody connected, the server records
 nothing and clears it as today, and starts it again when someone connects.
 
 ### Sizes and limits
