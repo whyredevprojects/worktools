@@ -101,8 +101,8 @@ for (const kind of kinds) {
     const options = ballotOptions(page, kind);
     await expect(options).not.toHaveCount(0);
     if (Array.isArray(kind.options)) await expect(options).toHaveCount(kind.options.length);
-    // A kind with a countdown: the ballot opens once someone starts it
-    if (kind.timer) await page.getByTestId("start-kind-timer").click();
+    // A kind with a countdown: the ballot opens once someone starts it (or the server does)
+    if (kind.timer && !kind.timer.autostart) await page.getByTestId("start-kind-timer").click();
     // `closeWhen: { all }` closes once everyone chose that one option
     const close = kind.closeWhen;
     const closing =
@@ -113,9 +113,11 @@ for (const kind of kinds) {
 
     if (kind.closeWhen) {
       // Everyone (one person) has answered: the server closes the round by itself
-      const moved = kind.next
-        ? page.locator("app-ballot")
-        : page.getByRole("button", { name: "New Round" });
+      // A game moves on to its next scene (e2e/game.spec.ts plays one)
+      const moved =
+        kind.next || kind.script?.scenes
+          ? page.locator("app-ballot")
+          : page.getByRole("button", { name: "New Round" });
       await expect(moved).toBeVisible();
       await expect(pick).toHaveAttribute("aria-checked", "true");
     } else {
