@@ -4,6 +4,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { CORE_MANIFESTS, POINTS } from "../src/app/kinds/core";
 import { PLUGIN_KINDS } from "../src/app/kinds/plugins.generated";
 import {
   checkManifest,
@@ -30,7 +31,8 @@ const manifests: KindDef[] = folders.map((folder) => {
   if (checked.problems) throw new Error(`${folder}: ${checked.problems.join("; ")}`);
   return checked.kind;
 });
-const find = (id: string) => manifests.find((kind) => kind.id === id);
+/** A plugin kind, or a core one (a plugin's `next` may lead to Point voting). */
+const find = (id: string) => [...manifests, ...CORE_MANIFESTS].find((kind) => kind.id === id);
 
 function plugin(id: string): ResolvedKind {
   const manifest = find(id);
@@ -59,8 +61,9 @@ describe("plugins/*/kind.json", () => {
     expect(combo.closeWhen).toBe("all-answered");
     expect(combo.record).toBe(false);
     expect(nextKind(combo, ["lt5", "lt5"])?.id).toBe("smaller-than-5");
-    expect(nextKind(combo, ["lt5", "unsure"])?.id).toBe("planning-poker-100");
-    expect(nextKind(combo, [])?.id).toBe("planning-poker-100");
+    // Otherwise on to Point voting, the core deck
+    expect(nextKind(combo, ["lt5", "unsure"])).toEqual(POINTS);
+    expect(nextKind(combo, [])?.id).toBe("points");
     expect(nextKind(combo, ["lt5"])).toEqual(plugin("smaller-than-5"));
     expect(closesNow(combo, ["lt5", undefined])).toBe(false);
     expect(closesNow(combo, ["lt5", "unsure"])).toBe(true);
@@ -87,11 +90,12 @@ describe("plugins/*/kind.json", () => {
     expect(poll.closeWhen).toBeUndefined();
   });
 
-  it("PKIND-06: planning-poker-100 averages its numbers and leaves ? out", () => {
-    const deck = plugin("planning-poker-100");
-    expect(summarize(deck, {}, ["1", "100", "?"])).toEqual({
-      outcome: "50.5",
-      line: "Avg: 50.5",
+  it("PKIND-06: Point voting (core, a combo's stage) averages its numbers and leaves ? out", () => {
+    const deck = POINTS;
+    expect(deck.settings?.map((s) => s.key)).toEqual(["ticket"]);
+    expect(summarize(deck, {}, ["1", "89", "?"])).toEqual({
+      outcome: "45",
+      line: "Avg: 45",
       celebrate: false,
     });
     expect(summarize(deck, {}, ["8", "8", "?"]).celebrate).toBe(true);

@@ -393,8 +393,9 @@ Each of these is a complete, valid `kind.json`.
 ```
 
 **Two stages: a first question that closes by itself, isn't saved, and decides what follows**
-(`apps/planning-poker/plugins/smaller-or-poker/kind.json`; `smaller-than-5` and
-`planning-poker-100` are two more kinds in the folder, the second is the last example):
+(`apps/planning-poker/plugins/smaller-or-poker/kind.json`; `smaller-than-5` is another kind in
+the folder, and `points` is Point voting, the built-in deck and the last example: a plugin's
+`next` may name a built-in kind):
 
 ```json
 {
@@ -413,7 +414,7 @@ Each of these is a complete, valid `kind.json`.
   "record": false,
   "next": [
     { "when": { "all": "lt5" }, "kind": "smaller-than-5" },
-    { "kind": "planning-poker-100" }
+    { "kind": "points" }
   ]
 }
 ```
@@ -446,13 +447,13 @@ everyone is confident, and saying nothing counts as not confident**
 ```
 
 **A deck with weights: the average, a "?" that stays out of it, confetti on agreement, an
-optional ticket link** (`apps/planning-poker/plugins/planning-poker-100/kind.json`):
+optional ticket link** (Point voting, the built-in deck: `apps/planning-poker/src/app/kinds/core/points.json`):
 
 ```json
 {
   "schema": 1,
-  "id": "planning-poker-100",
-  "title": "Planning Poker",
+  "id": "points",
+  "title": "Point voting",
   "prompt": "",
   "settings": [
     {
@@ -464,7 +465,7 @@ optional ticket link** (`apps/planning-poker/plugins/planning-poker-100/kind.jso
     }
   ],
   "options": [
-    { "value": "?", "label": "?" },
+    { "value": "0", "label": "0", "weight": 0 },
     { "value": "1", "label": "1", "weight": 1 },
     { "value": "2", "label": "2", "weight": 2 },
     { "value": "3", "label": "3", "weight": 3 },
@@ -474,7 +475,8 @@ optional ticket link** (`apps/planning-poker/plugins/planning-poker-100/kind.jso
     { "value": "21", "label": "21", "weight": 21 },
     { "value": "34", "label": "34", "weight": 34 },
     { "value": "55", "label": "55", "weight": 55 },
-    { "value": "100", "label": "100", "weight": 100 }
+    { "value": "89", "label": "89", "weight": 89 },
+    { "value": "?", "label": "?" }
   ],
   "ballot": "cards",
   "reclickClears": true,

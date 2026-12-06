@@ -59,7 +59,7 @@ From the repository root, with Node 22.18 or newer. Nothing needs to be installe
 node apps/planning-poker/scripts/check-plugins.ts
 ```
 
-It prints `Plugin kinds: 7 OK (…)`, or one line per problem, for example:
+It prints `Plugin kinds: 6 OK (…)`, or one line per problem, for example:
 
 ```
 ✗ plugins/triage/kind.json: options[1].label must be 1 to 40 characters, no outer spaces
@@ -104,12 +104,11 @@ this folder.
 
 ## The voting types in this folder
 
-| Folder               | What it shows                                                                                                         |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `planning-poker-100` | A deck with a "?" card and an optional ticket link; average and confetti.                                             |
-| `smaller-than-5`     | Options with weights and a default answer.                                                                            |
-| `triage`             | Icons, answers visible as they are given, the most chosen option as the result.                                       |
-| `poll`               | A question and options typed in by the room, results per option, an optional anonymous round.                         |
-| `smaller-or-poker`   | Two stages: a first question that closes by itself and isn't recorded, then `smaller-than-5` or `planning-poker-100`. |
-| `confidence`         | A time-boxed check: a countdown someone starts, closing early once everyone is confident.                             |
-| `dungeon-standup`    | A game: a 15-minute team dungeon crawl with variables, dice and self-starting countdowns, in 38 scenes.               |
+| Folder             | What it shows                                                                                                                      |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `smaller-than-5`   | Options with weights and a default answer.                                                                                         |
+| `triage`           | Icons, answers visible as they are given, the most chosen option as the result.                                                    |
+| `poll`             | A question and options typed in by the room, results per option, an optional anonymous round.                                      |
+| `smaller-or-poker` | Two stages: a first question that closes by itself and isn't recorded, then `smaller-than-5` or Point voting (`points`, built in). |
+| `confidence`       | A time-boxed check: a countdown someone starts, closing early once everyone is confident.                                          |
+| `dungeon-standup`  | A game: a 15-minute team dungeon crawl with variables, dice and self-starting countdowns, in 38 scenes.                            |

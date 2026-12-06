@@ -24,7 +24,7 @@ import {
 } from "../shared/kind";
 import { DISABLED_KINDS, roomKind, roundEntry } from "../shared/kind-room";
 import { isGame } from "../shared/kind-script";
-import { DEFAULT_KIND, POINTS } from "./core";
+import { CORE_MANIFESTS, DEFAULT_KIND, POINTS } from "./core";
 import points from "./core/points.json";
 import { PLUGIN_KINDS } from "./plugins.generated";
 import { loadPluginKinds } from "./registry";
@@ -62,7 +62,8 @@ function filledIn(kind: ResolvedKind): Settings {
 }
 
 const plugins = PLUGIN_KINDS.flatMap(
-  (kind) => resolveKind(kind, (id) => PLUGIN_KINDS.find((k) => k.id === id)) ?? [],
+  (kind) =>
+    resolveKind(kind, (id) => [...PLUGIN_KINDS, ...CORE_MANIFESTS].find((k) => k.id === id)) ?? [],
 );
 // Every kind a room can end up playing: the ones it can pick and the ones those lead to
 const stages = (kind: ResolvedKind): ResolvedKind[] => [

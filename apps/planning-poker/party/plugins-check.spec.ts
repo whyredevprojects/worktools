@@ -110,14 +110,23 @@ describe("check-plugins.ts", () => {
     expect(ok).toBe(false);
   });
 
-  it("PLUG-08: refuses a `next` that names no plugin kind, or loops", () => {
+  it("PLUG-08: refuses a `next` that names no plugin or built-in kind, or loops", () => {
     const gate = { ...KIND, closeWhen: "all-answered" };
-    put("mood/kind.json", { ...gate, next: [{ kind: "points" }] });
+    put("mood/kind.json", { ...gate, next: [{ kind: "nowhere" }] });
     put("loop/kind.json", { ...gate, id: "loop", next: [{ kind: "loop" }] });
     const { ok, out } = run(dir);
-    expect(out).toContain('plugins/mood/kind.json: "next" names "points", which is not a plugin');
+    expect(out).toContain(
+      'plugins/mood/kind.json: "next" names "nowhere", which is not a plugin or built-in kind',
+    );
     expect(out).toContain('plugins/loop/kind.json: its "next" rules chain more than 3 kinds');
     expect(ok).toBe(false);
+  });
+
+  it("PLUG-08b: a `next` may lead to a built-in kind (Point voting)", () => {
+    put("mood/kind.json", { ...KIND, closeWhen: "all-answered", next: [{ kind: "points" }] });
+    const { ok, out } = run(dir);
+    expect(out).toContain("Plugin kinds: 1 OK (mood)");
+    expect(ok).toBe(true);
   });
 
   it("PLUG-09: refuses more than 24 kinds", () => {
