@@ -169,7 +169,8 @@ describe("what a kind adds to the room", () => {
     render();
     expect(has("[data-testid=kind-timer]")).toBe(true);
     expect(has("[data-testid=start-kind-timer]")).toBe(false);
-    const starting = (): string => text(el.querySelector("[data-testid=kind-timer-starting]") ?? el);
+    const starting = (): string =>
+      text(el.querySelector("[data-testid=kind-timer-starting]") ?? el);
     expect(starting()).toBe("Starts when someone votes");
     stub.uniquePlayers.set([{ name: "Ann", peerId: "a" }]);
     fixture.detectChanges();
