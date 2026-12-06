@@ -1,0 +1,949 @@
+{
+  "schema": 1,
+  "id": "dungeon-standup",
+  "title": "Dungeon Standup",
+  "prompt": "🏰 Daily standup at the dungeon gate. HP {hp}, ☕ {coffee}, tech debt {debt}. Behind the door: a 15-year-old codebase nobody admits to writing. If EVERYONE works from home, nobody has to go in.",
+  "options": [
+    {
+      "value": "s0-in",
+      "label": "Open the repo",
+      "icon": "🚪"
+    },
+    {
+      "value": "s0-wfh",
+      "label": "Work from home",
+      "icon": "🏠"
+    }
+  ],
+  "ballot": "radios",
+  "visibility": "live",
+  "results": {
+    "layout": "per-person",
+    "stat": "mode"
+  },
+  "closeWhen": "all-answered",
+  "timer": {
+    "seconds": 40,
+    "autostart": true
+  },
+  "defaultValue": "s0-in",
+  "script": {
+    "vars": {
+      "hp": 8,
+      "coffee": 2,
+      "debt": 3,
+      "gold": 0,
+      "heads": 4,
+      "blessed": 0,
+      "boss": 0,
+      "dmg": 0
+    },
+    "maxSteps": 200,
+    "rules": [
+      {
+        "when": {
+          "all": "s0-wfh"
+        },
+        "goto": "end-async"
+      },
+      {
+        "goto": "hall"
+      }
+    ],
+    "scenes": [
+      {
+        "schema": 1,
+        "id": "hall",
+        "title": "Dungeon: The Hall",
+        "prompt": "Three corridors. 🐛 The Bug Tracker: goblin noises. 📜 The Docs Wing: unlit since 2014. 🔥 The Hotfix Shortcut: no tests, no witnesses. Majority decides. On a tie, the intern rolls a d3 and you follow.",
+        "options": [
+          { "value": "s1-bugs", "label": "The Bug Tracker", "icon": "🐛" },
+          { "value": "s1-docs", "label": "The Docs Wing", "icon": "📜" },
+          { "value": "s1-hotfix", "label": "The Hotfix Shortcut", "icon": "🔥" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-option", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "s1-bugs",
+        "script": {
+          "roll": 3,
+          "rules": [
+            { "when": { "top": "s1-bugs" }, "set": [["dmg", "=", 1]], "goto": "goblins" },
+            { "when": { "top": "s1-docs" }, "set": [["dmg", "=", 2]], "goto": "oracle" },
+            { "when": { "top": "s1-hotfix" }, "set": [["debt", "*", 2]], "goto": "hotfix" },
+            { "when": { "is": ["roll", "=", 1] }, "set": [["dmg", "=", 1]], "goto": "goblins" },
+            { "when": { "is": ["roll", "=", 2] }, "set": [["dmg", "=", 2]], "goto": "oracle" },
+            { "set": [["debt", "*", 2]], "goto": "hotfix" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "hotfix",
+        "title": "Dungeon: Hotfix",
+        "prompt": "You skip CI and push straight to prod. It feels incredible. Tech debt doubles to {debt}. Somewhere, a pager stirs.",
+        "options": [
+          { "value": "s1h-yolo", "label": "YOLO", "icon": "🤘" },
+          { "value": "s1h-fine", "label": "This is fine", "icon": "🐶" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s1h-yolo",
+        "record": false,
+        "script": { "rules": [{ "goto": "hydra" }] }
+      },
+      {
+        "schema": 1,
+        "id": "goblins",
+        "title": "Dungeon: Goblins",
+        "prompt": "👺 {debt} Tech Debt Goblins guard the Bug Tracker, chanting “we'll fix it later”. Every one of you who refactors slays one; every // TODO feeds them. Slay them all for their loot.",
+        "options": [
+          { "value": "s2-refactor", "label": "Refactor", "icon": "🔨" },
+          { "value": "s2-todo", "label": "Add a // TODO", "icon": "📝" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-option", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "s2-todo",
+        "script": {
+          "rules": [
+            {
+              "when": { "is": ["count.s2-refactor", ">=", "debt"] },
+              "set": [["debt", "=", 0], ["gold", "+", 5]],
+              "goto": "goblins-win"
+            },
+            {
+              "when": { "is": ["count.s2-refactor", ">", "count.s2-todo"] },
+              "set": [["debt", "-", "count.s2-refactor"], ["gold", "+", 2], ["hp", "-", 1]],
+              "goto": "goblins-lose"
+            },
+            { "set": [["debt", "+", "count.s2-todo"], ["hp", "-", 2]], "goto": "goblins-lose" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "goblins-win",
+        "title": "Dungeon: Goblins",
+        "prompt": "The goblins dissolve into a single lint warning. Tech debt {debt}. You loot their hoard: gold {gold}.",
+        "options": [
+          { "value": "s2w-loot", "label": "Pocket the gold", "icon": "💰" },
+          { "value": "s2w-pr", "label": "Open a victory PR", "icon": "🎉" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s2w-loot",
+        "record": false,
+        "script": {
+          "rules": [{ "when": { "is": ["dmg", "=", 1] }, "goto": "oracle" }, { "goto": "hydra" }]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "goblins-lose",
+        "title": "Dungeon: Goblins",
+        "prompt": "The surviving goblins file a Jira ticket against you and assign it to everyone. HP {hp}, debt {debt}, gold {gold}.",
+        "options": [
+          { "value": "s2l-ow", "label": "Ouch", "icon": "🤕" },
+          { "value": "s2l-wontfix", "label": "Mark as Won't Fix", "icon": "🚫" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s2l-ow",
+        "record": false,
+        "script": {
+          "rules": [
+            { "when": { "is": ["hp", "<=", 0] }, "goto": "end-dead" },
+            { "when": { "is": ["dmg", "=", 1] }, "goto": "oracle" },
+            { "goto": "hydra" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "oracle",
+        "title": "Dungeon: The Oracle",
+        "prompt": "🔮 The Product Owner floats in a cloud of sticky notes. “Ask me one thing.” Fine print: if ANYONE asks about the deadline, the oracle panics and vanishes. Silence counts as asking about the deadline.",
+        "options": [
+          { "value": "s3-scope", "label": "Ask what's in scope", "icon": "🎯" },
+          { "value": "s3-why", "label": "Ask “but why?”", "icon": "🤔" },
+          { "value": "s3-deadline", "label": "Ask about the deadline", "icon": "📅" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "s3-deadline",
+        "script": {
+          "rules": [
+            {
+              "when": { "any": "s3-deadline" },
+              "set": [["hp", "-", 1], ["coffee", "-", 1]],
+              "goto": "oracle-gone"
+            },
+            { "when": { "top": "s3-scope" }, "set": [["blessed", "=", 3]], "goto": "oracle-bless" },
+            { "set": [["coffee", "+", 2]], "goto": "oracle-why" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "oracle-gone",
+        "title": "Dungeon: The Oracle",
+        "prompt": "“It was due yesterday.” The oracle vanishes in a puff of roadmap. Morale damage: HP {hp}, ☕ {coffee}.",
+        "options": [
+          { "value": "s3g-sigh", "label": "Sigh", "icon": "😩" },
+          { "value": "s3g-who", "label": "Who asked?!", "icon": "🕵️" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s3g-sigh",
+        "record": false,
+        "script": {
+          "rules": [
+            { "when": { "is": ["hp", "<=", 0] }, "goto": "end-dead" },
+            { "when": { "is": ["dmg", "=", 2] }, "goto": "goblins" },
+            { "goto": "hydra" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "oracle-bless",
+        "title": "Dungeon: The Oracle",
+        "prompt": "The oracle cuts scope until only the MVP remains. Blessing: +{blessed} damage on every hit against the final boss.",
+        "options": [
+          { "value": "s3b-thanks", "label": "Thank the oracle", "icon": "🙏" },
+          { "value": "s3b-writing", "label": "Ask for it in writing", "icon": "✍️" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s3b-thanks",
+        "record": false,
+        "script": {
+          "rules": [{ "when": { "is": ["dmg", "=", 2] }, "goto": "goblins" }, { "goto": "hydra" }]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "oracle-why",
+        "title": "Dungeon: The Oracle",
+        "prompt": "Five whys later the oracle admits nobody ever requested this feature. In the relief, you brew coffee: ☕ {coffee}.",
+        "options": [
+          { "value": "s3w-brew", "label": "Brew more", "icon": "☕" },
+          { "value": "s3w-six", "label": "Ask a sixth why", "icon": "❔" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s3w-brew",
+        "record": false,
+        "script": {
+          "rules": [{ "when": { "is": ["dmg", "=", 2] }, "goto": "goblins" }, { "goto": "hydra" }]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "hydra",
+        "title": "Dungeon: Hydra",
+        "prompt": "🐉 The Flaky Test Hydra: {heads} heads. Rerun: a d6 over {heads} lops one off; under, it bites. Fix: a sure hit for one ☕ (you have {coffee}). Quarantine: skip it, debt +{heads}. HP {hp}.",
+        "options": [
+          { "value": "s4-rerun", "label": "Rerun CI and pray", "icon": "🔁" },
+          { "value": "s4-fix", "label": "Actually fix a test", "icon": "🔧" },
+          { "value": "s4-skip", "label": "@Ignore all of them", "icon": "🙈" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-option", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 30, "autostart": true },
+        "defaultValue": "s4-rerun",
+        "record": false,
+        "script": {
+          "roll": 6,
+          "rules": [
+            {
+              "when": { "top": "s4-skip" },
+              "set": [["debt", "+", "heads"], ["heads", "=", 0]],
+              "goto": "hydra-skip"
+            },
+            {
+              "when": [
+                { "top": "s4-fix" },
+                { "is": ["coffee", ">", 0] },
+                { "is": ["heads", "<=", 1] }
+              ],
+              "set": [["heads", "=", 0], ["coffee", "-", 1], ["gold", "+", 3]],
+              "goto": "hydra-dead"
+            },
+            {
+              "when": [{ "top": "s4-fix" }, { "is": ["coffee", ">", 0] }],
+              "set": [["heads", "-", 1], ["coffee", "-", 1]],
+              "goto": "hydra-hit"
+            },
+            {
+              "when": [{ "is": ["roll", ">", "heads"] }, { "is": ["heads", "<=", 1] }],
+              "set": [["heads", "=", 0], ["gold", "+", 3]],
+              "goto": "hydra-dead"
+            },
+            {
+              "when": { "is": ["roll", ">", "heads"] },
+              "set": [["heads", "-", 1]],
+              "goto": "hydra-hit"
+            },
+            { "when": { "is": ["hp", "<=", 1] }, "set": [["hp", "=", 0]], "goto": "end-dead" },
+            { "set": [["hp", "-", 1]], "goto": "hydra-miss" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "hydra-hit",
+        "title": "Dungeon: Hydra",
+        "prompt": "Green build! One head drops, {heads} to go. (The d6 said {roll}.)",
+        "options": [
+          { "value": "s4h-merge", "label": "Merge before it flakes", "icon": "🏃" },
+          { "value": "s4h-again", "label": "Run it again to be sure", "icon": "🔁" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s4h-merge",
+        "record": false,
+        "script": { "rules": [{ "goto": "hydra" }] }
+      },
+      {
+        "schema": 1,
+        "id": "hydra-miss",
+        "title": "Dungeon: Hydra",
+        "prompt": "The d6 says {roll}. Passed locally, failed in CI. The hydra bites: HP {hp}.",
+        "options": [
+          { "value": "s4m-local", "label": "Works on my machine", "icon": "💻" },
+          { "value": "s4m-retry", "label": "Retry", "icon": "🔂" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s4m-local",
+        "record": false,
+        "script": { "rules": [{ "goto": "hydra" }] }
+      },
+      {
+        "schema": 1,
+        "id": "hydra-dead",
+        "title": "Dungeon: Hydra",
+        "prompt": "The last head goes green and stays green. Nobody trusts it, but it's merged. The hydra's hoard brings your gold to {gold}.",
+        "options": [
+          { "value": "s4d-ship", "label": "Ship it", "icon": "🚢" },
+          { "value": "s4d-wood", "label": "Knock on wood", "icon": "🪵" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s4d-ship",
+        "record": false,
+        "script": { "rules": [{ "goto": "retro" }] }
+      },
+      {
+        "schema": 1,
+        "id": "hydra-skip",
+        "title": "Dungeon: Hydra",
+        "prompt": "Every test gets @Ignore. The pipeline is a beautiful, meaningless green. Tech debt is now {debt}.",
+        "options": [
+          { "value": "s4s-green", "label": "So green", "icon": "💚" },
+          { "value": "s4s-numb", "label": "Feel nothing", "icon": "😶" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s4s-green",
+        "record": false,
+        "script": { "rules": [{ "goto": "retro" }] }
+      },
+      {
+        "schema": 1,
+        "id": "retro",
+        "title": "Dungeon: Retro",
+        "prompt": "🔥 Campfire retro. Everyone picks one action item and, for once, every vote counts: each nap is +1 HP, each brew +1 ☕, each cleanup −1 debt. Complaining about Jira does nothing but feels great. HP {hp}, ☕ {coffee}, debt {debt}.",
+        "options": [
+          { "value": "s5-nap", "label": "Take a nap", "icon": "💤" },
+          { "value": "s5-brew", "label": "Brew coffee", "icon": "☕" },
+          { "value": "s5-sweep", "label": "Clean up some debt", "icon": "🧹" },
+          { "value": "s5-jira", "label": "Complain about Jira", "icon": "😤" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-option", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "s5-jira",
+        "script": {
+          "rules": [
+            {
+              "when": { "is": ["count.s5-sweep", ">", "debt"] },
+              "set": [
+                ["hp", "+", "count.s5-nap"],
+                ["coffee", "+", "count.s5-brew"],
+                ["debt", "=", 0]
+              ],
+              "goto": "lich"
+            },
+            {
+              "set": [
+                ["hp", "+", "count.s5-nap"],
+                ["coffee", "+", "count.s5-brew"],
+                ["debt", "-", "count.s5-sweep"]
+              ],
+              "goto": "lich"
+            }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "lich",
+        "title": "Dungeon: The Meeting Lich",
+        "prompt": "🧟 The Meeting Lich rises: a recurring all-hands that could have been an email. It feeds on calendars. If EVERYONE declines, the series is cancelled for good. Bring slides and a d6 of 4+ bores it to sleep. Join on mute and it nibbles you. HP {hp}.",
+        "options": [
+          { "value": "l1-decline", "label": "Decline: no agenda", "icon": "🙅" },
+          { "value": "l1-mute", "label": "Join on mute", "icon": "🔇" },
+          { "value": "l1-slides", "label": "Bring 40 slides", "icon": "📊" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-option", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "l1-mute",
+        "script": {
+          "roll": 6,
+          "rules": [
+            {
+              "when": { "all": "l1-decline" },
+              "set": [["gold", "+", 2], ["coffee", "+", 1]],
+              "goto": "lich-cancel"
+            },
+            {
+              "when": [{ "top": "l1-slides" }, { "is": ["roll", ">=", 4] }],
+              "set": [["gold", "+", 3]],
+              "goto": "lich-deck"
+            },
+            { "when": { "top": "l1-mute" }, "set": [["hp", "-", 1]], "goto": "lich-drain" },
+            {
+              "when": { "top": "l1-slides" },
+              "set": [["hp", "-", 1], ["debt", "+", 2]],
+              "goto": "lich-drain"
+            },
+            { "set": [["hp", "-", 2]], "goto": "lich-drain" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "lich-cancel",
+        "title": "Dungeon: The Meeting Lich",
+        "prompt": "Every invite comes back declined. The lich crumbles into an “Updated: cancelled” email. Free time! ☕ {coffee}, gold {gold}.",
+        "options": [
+          { "value": "l1c-focus", "label": "Enjoy focus time", "icon": "🎧" },
+          { "value": "l1c-sus", "label": "Suspect a trap", "icon": "🤨" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "l1c-focus",
+        "record": false,
+        "script": { "rules": [{ "goto": "mimic" }] }
+      },
+      {
+        "schema": 1,
+        "id": "lich-deck",
+        "title": "Dungeon: The Meeting Lich",
+        "prompt": "The d6 says {roll}. By slide 12 the lich is snoring. You tiptoe out with its expense budget: gold {gold}.",
+        "options": [
+          { "value": "l1d-tiptoe", "label": "Tiptoe out", "icon": "🤫" },
+          { "value": "l1d-qa", "label": "Ask for questions", "icon": "🙋" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "l1d-tiptoe",
+        "record": false,
+        "script": { "rules": [{ "goto": "mimic" }] }
+      },
+      {
+        "schema": 1,
+        "id": "lich-drain",
+        "title": "Dungeon: The Meeting Lich",
+        "prompt": "“Let's take this offline.” “Can everyone see my screen?” “You're on mute.” An hour of your life is gone, and some HP: {hp} left, debt {debt}.",
+        "options": [
+          { "value": "l1x-wave", "label": "Wave goodbye", "icon": "👋" },
+          { "value": "l1x-drop", "label": "Drop off the call", "icon": "📴" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "l1x-wave",
+        "record": false,
+        "script": {
+          "rules": [{ "when": { "is": ["hp", "<=", 0] }, "goto": "end-dead" }, { "goto": "mimic" }]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "mimic",
+        "title": "Dungeon: The Mimic",
+        "prompt": "📦 A chest labelled “main”. It has teeth: a Merge Conflict Mimic! It is tamed only if EVERYONE accepts the same side. If anyone force-pushes… well. HP {hp}.",
+        "options": [
+          { "value": "s6-ours", "label": "Accept ours", "icon": "👈" },
+          { "value": "s6-theirs", "label": "Accept theirs", "icon": "👉" },
+          { "value": "s6-force", "label": "git push --force", "icon": "💥" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-option", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "s6-force",
+        "script": {
+          "rules": [
+            { "when": { "all": "s6-ours" }, "set": [["gold", "+", 4]], "goto": "mimic-win" },
+            { "when": { "all": "s6-theirs" }, "set": [["gold", "+", 4]], "goto": "mimic-win" },
+            {
+              "when": { "any": "s6-force" },
+              "set": [["debt", "+", 5], ["hp", "-", 1]],
+              "goto": "mimic-force"
+            },
+            { "set": [["hp", "-", 2]], "goto": "mimic-bite" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "mimic-win",
+        "title": "Dungeon: The Mimic",
+        "prompt": "The conflict resolves cleanly. The mimic purrs and coughs up gold: you now have {gold}.",
+        "options": [
+          { "value": "s6w-pet", "label": "Pet the mimic", "icon": "🐾" },
+          { "value": "s6w-rebase", "label": "Rebase it anyway", "icon": "🔀" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s6w-pet",
+        "record": false,
+        "script": { "rules": [{ "goto": "kitchen" }] }
+      },
+      {
+        "schema": 1,
+        "id": "mimic-force",
+        "title": "Dungeon: The Mimic",
+        "prompt": "Force-push! Three colleagues' work vanishes, and with it the mimic and the git history. HP {hp}, debt {debt}.",
+        "options": [
+          { "value": "s6f-oops", "label": "Oops", "icon": "🙊" },
+          { "value": "s6f-reflog", "label": "Search the reflog", "icon": "🔍" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s6f-oops",
+        "record": false,
+        "script": {
+          "rules": [
+            { "when": { "is": ["hp", "<=", 0] }, "goto": "end-dead" },
+            { "goto": "kitchen" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "mimic-bite",
+        "title": "Dungeon: The Mimic",
+        "prompt": "You can't agree on a side. The mimic eats the diff and some fingers. HP {hp}.",
+        "options": [
+          { "value": "s6b-ow", "label": "Ow", "icon": "🩹" },
+          { "value": "s6b-blame", "label": "git blame", "icon": "👀" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s6b-ow",
+        "record": false,
+        "script": {
+          "rules": [
+            { "when": { "is": ["hp", "<=", 0] }, "goto": "end-dead" },
+            { "goto": "kitchen" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "kitchen",
+        "title": "Dungeon: Kitchen",
+        "prompt": "☕ The Last Kitchen before Prod. Gold {gold}, HP {hp}, ☕ {coffee}, debt {debt}. The majority buys one thing. Can't afford it, or can't agree? Card declined.",
+        "options": [
+          { "value": "s7-espresso", "label": "Espresso: +3 ☕ (2 gold)", "icon": "☕" },
+          { "value": "s7-lunch", "label": "Team lunch: +2 HP (3 gold)", "icon": "🍕" },
+          { "value": "s7-consult", "label": "Consultant: debt ÷ 2 (4 gold)", "icon": "💼" },
+          { "value": "s7-save", "label": "Save the gold", "icon": "🐷" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-option", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "s7-save",
+        "script": {
+          "rules": [
+            {
+              "when": [{ "top": "s7-espresso" }, { "is": ["gold", ">=", 2] }],
+              "set": [["coffee", "+", 3], ["gold", "-", 2]],
+              "goto": "estimate"
+            },
+            {
+              "when": [{ "top": "s7-lunch" }, { "is": ["gold", ">=", 3] }],
+              "set": [["hp", "+", 2], ["gold", "-", 3]],
+              "goto": "estimate"
+            },
+            {
+              "when": [{ "top": "s7-consult" }, { "is": ["gold", ">=", 4] }],
+              "set": [["debt", "/", 2], ["gold", "-", 4]],
+              "goto": "estimate"
+            },
+            { "when": { "top": "s7-save" }, "goto": "estimate" },
+            { "goto": "kitchen-broke" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "kitchen-broke",
+        "title": "Dungeon: Kitchen",
+        "prompt": "Card declined (or you couldn't agree on a restaurant). You leave hungry and slightly sadder.",
+        "options": [
+          { "value": "s7b-snack", "label": "Eat a desk snack", "icon": "🍫" },
+          { "value": "s7b-expense", "label": "File an expense report", "icon": "🧾" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s7b-snack",
+        "record": false,
+        "script": { "rules": [{ "goto": "estimate" }] }
+      },
+      {
+        "schema": 1,
+        "id": "estimate",
+        "title": "Dungeon: Estimate",
+        "prompt": "🃏 Planning Poker! Estimate the final boss, The Monolith. Its HP will be four times your average estimate, as always. Lowball it and see what happens. ? and ☕ don't count.",
+        "options": [
+          { "value": "s8-1", "label": "1", "weight": 1 },
+          { "value": "s8-2", "label": "2", "weight": 2 },
+          { "value": "s8-3", "label": "3", "weight": 3 },
+          { "value": "s8-5", "label": "5", "weight": 5 },
+          { "value": "s8-8", "label": "8", "weight": 8 },
+          { "value": "s8-13", "label": "13", "weight": 13 },
+          { "value": "s8-21", "label": "21", "weight": 21 },
+          { "value": "s8-q", "label": "?" },
+          { "value": "s8-coffee", "label": "☕" }
+        ],
+        "ballot": "cards",
+        "visibility": "hidden",
+        "results": { "layout": "per-person", "stat": "mean", "celebrate": "unanimous" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "s8-q",
+        "script": {
+          "rules": [
+            { "when": { "is": ["mean", "=", 0] }, "set": [["boss", "=", 50]], "goto": "est-none" },
+            {
+              "when": { "is": ["mean", "<", 5] },
+              "set": [["boss", "=", "mean"], ["boss", "*", 10]],
+              "goto": "est-low"
+            },
+            {
+              "when": { "is": ["mean", ">", 13] },
+              "set": [["boss", "=", "mean"], ["boss", "*", 2], ["hp", "+", 2]],
+              "goto": "est-high"
+            },
+            { "set": [["boss", "=", "mean"], ["boss", "*", 4]], "goto": "boss" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "est-none",
+        "title": "Dungeon: Estimate",
+        "prompt": "Nobody estimated, so management did. The Monolith has {boss} HP. It was supposed to be a quick win.",
+        "options": [
+          { "value": "s8n-classic", "label": "Classic", "icon": "🙄" },
+          { "value": "s8n-escalate", "label": "Escalate", "icon": "📈" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s8n-classic",
+        "record": false,
+        "script": { "rules": [{ "goto": "boss" }] }
+      },
+      {
+        "schema": 1,
+        "id": "est-low",
+        "title": "Dungeon: Estimate",
+        "prompt": "That lowball estimate aged like milk. Scope creep made it ten times bigger: The Monolith has {boss} HP.",
+        "options": [
+          { "value": "s8l-milk", "label": "Smell the milk", "icon": "🥛" },
+          { "value": "s8l-creep", "label": "Blame scope creep", "icon": "📐" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s8l-milk",
+        "record": false,
+        "script": { "rules": [{ "goto": "boss" }] }
+      },
+      {
+        "schema": 1,
+        "id": "est-high",
+        "title": "Dungeon: Estimate",
+        "prompt": "Sandbagged! The padding paid off: only doubled, The Monolith has {boss} HP, and the spare time heals you to {hp} HP.",
+        "options": [
+          { "value": "s8h-pad", "label": "Pad everything", "icon": "🛋️" },
+          { "value": "s8h-smug", "label": "Look smug", "icon": "😏" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s8h-pad",
+        "record": false,
+        "script": { "rules": [{ "goto": "boss" }] }
+      },
+      {
+        "schema": 1,
+        "id": "boss",
+        "title": "Dungeon: The Monolith",
+        "prompt": "🗿 THE MONOLITH: {boss} HP. You: {hp} HP, ☕ {coffee}, gold {gold}, debt {debt}. Shipping deals d6 + one per shipper (+{blessed}). Majority can drink coffee (+2 HP), hire contractors (gold = damage), or, with debt 8+, rewrite it in Rust.",
+        "options": [
+          { "value": "s9-ship", "label": "Ship a microservice", "icon": "⚔️" },
+          { "value": "s9-coffee", "label": "Drink coffee", "icon": "☕" },
+          { "value": "s9-hire", "label": "Hire contractors", "icon": "💸" },
+          { "value": "s9-rust", "label": "Rewrite it in Rust", "icon": "🦀" },
+          { "value": "s9-sync", "label": "Schedule a sync", "icon": "📅" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-option", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 40, "autostart": true },
+        "defaultValue": "s9-sync",
+        "record": false,
+        "script": {
+          "roll": 6,
+          "rules": [
+            { "when": [{ "top": "s9-rust" }, { "is": ["debt", ">=", 8] }], "goto": "end-rust" },
+            {
+              "when": [{ "top": "s9-coffee" }, { "is": ["coffee", ">", 0] }],
+              "set": [["hp", "+", 2], ["coffee", "-", 1], ["dmg", "=", 0]],
+              "goto": "boss-hit"
+            },
+            {
+              "when": [{ "top": "s9-hire" }, { "is": ["gold", ">", 0] }],
+              "set": [["dmg", "=", "gold"], ["gold", "=", 0], ["boss", "-", "dmg"]],
+              "goto": "boss-hit"
+            },
+            {
+              "when": { "is": ["count.s9-ship", ">", 0] },
+              "set": [
+                ["dmg", "=", "roll"],
+                ["dmg", "+", "count.s9-ship"],
+                ["dmg", "+", "blessed"],
+                ["boss", "-", "dmg"]
+              ],
+              "goto": "boss-hit"
+            },
+            { "set": [["dmg", "=", 0]], "goto": "boss-hit" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "boss-hit",
+        "title": "Dungeon: The Monolith",
+        "prompt": "You deal {dmg} damage (the d6 said {roll}). The Monolith: {boss} HP. Now it answers with a Friday deploy worth (debt mod 3) + 1 damage.",
+        "options": [
+          { "value": "s9h-brace", "label": "Brace", "icon": "🛡️" },
+          { "value": "s9h-pager", "label": "Silence the pager", "icon": "📟" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s9h-brace",
+        "record": false,
+        "script": {
+          "rules": [
+            {
+              "when": [{ "is": ["boss", "<=", 0] }, { "is": ["debt", ">=", 12] }],
+              "goto": "end-pyrrhic"
+            },
+            { "when": { "is": ["boss", "<=", 0] }, "goto": "end-victory" },
+            {
+              "set": [["dmg", "=", "debt"], ["dmg", "%", 3], ["dmg", "+", 1], ["hp", "-", "dmg"]],
+              "goto": "boss-counter"
+            }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "boss-counter",
+        "title": "Dungeon: The Monolith",
+        "prompt": "The Friday deploy hits for {dmg}. You're at {hp} HP. The Monolith is at {boss}.",
+        "options": [
+          { "value": "s9c-hotfix", "label": "Hotfix the wound", "icon": "🩹" },
+          { "value": "s9c-linkedin", "label": "Update LinkedIn", "icon": "💼" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 8, "autostart": true },
+        "defaultValue": "s9c-hotfix",
+        "record": false,
+        "script": {
+          "rules": [{ "when": { "is": ["hp", "<=", 0] }, "goto": "end-dead" }, { "goto": "boss" }]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "end-dead",
+        "title": "Dungeon: Game over",
+        "prompt": "💀 Party wiped. Everyone is on sick leave and the codebase goes to an offshore team who will also never touch it. GAME OVER.",
+        "options": [
+          { "value": "e1-f", "label": "Press F", "icon": "🪦" },
+          { "value": "e1-process", "label": "Blame the process", "icon": "📋" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 30, "autostart": true },
+        "defaultValue": "e1-f"
+      },
+      {
+        "schema": 1,
+        "id": "end-victory",
+        "title": "Dungeon: Victory",
+        "prompt": "🏆 The Monolith crumbles into forty tidy microservices. HP {hp}, gold {gold}, debt {debt}. You beat Dungeon Standup! Close the laptop and go home.",
+        "options": [
+          { "value": "e2-gg", "label": "GG", "icon": "🎉" },
+          { "value": "e2-ship", "label": "Ship it", "icon": "🚢" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "mode", "celebrate": "unanimous" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 30, "autostart": true },
+        "defaultValue": "e2-gg"
+      },
+      {
+        "schema": 1,
+        "id": "end-pyrrhic",
+        "title": "Dungeon: Pyrrhic win",
+        "prompt": "🏚️ The Monolith falls, but with debt at {debt} its rubble respawns as a distributed monolith. You won, technically. On-call is forever now.",
+        "options": [
+          { "value": "e3-pager", "label": "Accept the pager", "icon": "📟" },
+          { "value": "e3-quit", "label": "Update LinkedIn", "icon": "💼" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 30, "autostart": true },
+        "defaultValue": "e3-pager"
+      },
+      {
+        "schema": 1,
+        "id": "end-rust",
+        "title": "Dungeon: Rust",
+        "prompt": "🦀 You vote to rewrite it in Rust. It'll take two sprints. That was three years ago. The Monolith still runs in prod, and honestly it's thriving.",
+        "options": [
+          { "value": "e4-fast", "label": "Blazingly fast", "icon": "🦀" },
+          { "value": "e4-borrow", "label": "Fight the borrow checker", "icon": "⚔️" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 30, "autostart": true },
+        "defaultValue": "e4-fast"
+      },
+      {
+        "schema": 1,
+        "id": "end-async",
+        "title": "Dungeon: Async forever",
+        "prompt": "🏠 The whole team works from home. Nobody enters the dungeon, the code never changes, and the metrics have never looked better. A strange victory.",
+        "options": [
+          { "value": "e5-mute", "label": "Stay on mute", "icon": "🔇" },
+          { "value": "e5-cam", "label": "Camera off", "icon": "📷" }
+        ],
+        "ballot": "radios",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "mode", "celebrate": "unanimous" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 30, "autostart": true },
+        "defaultValue": "e5-mute"
+      }
+    ]
+  }
+}

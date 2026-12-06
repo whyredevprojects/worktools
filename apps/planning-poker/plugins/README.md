@@ -32,6 +32,9 @@ The check script enforces these:
    voting type; its id is taken. Names starting with `custom-` are taken too:
    the app gives that prefix to voting types people save in My voting types.
 3. `kind.json` must pass the check below.
+4. A `kind.json` may be at most 4096 bytes. A game (a voting type whose `script` has `scenes`)
+   may be at most 32 KiB, measured with all whitespace removed (`JSON.stringify`), because
+   Biome pretty-prints the file: run `pnpm run lint:fix` from the root after adding one.
 
 Two things to keep stable once a voting type is in use, because rooms and their history refer to
 them:
@@ -39,6 +42,14 @@ them:
 - **The `id`.** Renaming the folder makes it a different voting type.
 - **Option `value`s.** A value is what gets stored as someone's vote. Change a `label` whenever
   you like, but never reuse a `value` for a different meaning.
+
+## Games
+
+A voting type may be a game: a `script` with variables, dice and scenes that the room plays
+one round at a time, all in the one `kind.json`. The skill's "Scripted kinds (games)" section
+says how to write one; the design and the server's side are in
+[`docs/planning-poker/scripted-kinds.md`](../../../docs/planning-poker/scripted-kinds.md).
+`dungeon-standup` is the worked example.
 
 ## Check your work
 
@@ -48,7 +59,7 @@ From the repository root, with Node 22.18 or newer. Nothing needs to be installe
 node apps/planning-poker/scripts/check-plugins.ts
 ```
 
-It prints `Plugin kinds: 6 OK (…)`, or one line per problem, for example:
+It prints `Plugin kinds: 7 OK (…)`, or one line per problem, for example:
 
 ```
 ✗ plugins/triage/kind.json: options[1].label must be 1 to 40 characters, no outer spaces
@@ -100,3 +111,5 @@ this folder.
 | `triage`             | Icons, answers visible as they are given, the most chosen option as the result.                                       |
 | `poll`               | A question and options typed in by the room, results per option, an optional anonymous round.                         |
 | `smaller-or-poker`   | Two stages: a first question that closes by itself and isn't recorded, then `smaller-than-5` or `planning-poker-100`. |
+| `confidence`         | A time-boxed check: a countdown someone starts, closing early once everyone is confident.                             |
+| `dungeon-standup`    | A game: a 15-minute team dungeon crawl with variables, dice and self-starting countdowns, in 38 scenes.               |

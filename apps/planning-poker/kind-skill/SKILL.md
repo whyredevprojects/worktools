@@ -30,7 +30,8 @@ don't need the repository to write a kind.
    repository or available to everyone.
 
    An idea with stages needs one JSON per stage that doesn't exist yet. In the app, save the
-   later stages first and turn on only the first one. Every other idea is exactly one JSON.
+   later stages first and turn on only the first one. Every other idea is exactly one JSON,
+   games included: a [game](#scripted-kinds-games) carries all its scenes in one file.
 
 ### In the app
 
@@ -83,9 +84,10 @@ start or end; how long it may be is under [Limits](#limits).
 | `defaultValue` | optional | The `value` of one of the listed options. When the round closes, every voter (see [How a round goes](#how-a-round-goes)) who hasn't answered counts as this. Not with `fromSetting`. Default: they don't count. |
 | `anonymous` | optional | `{ "whenSetting": "<key>" }`, naming a `checkbox` setting. While it is ticked nobody is shown who chose what: not in the results and not in the history, which keep only the counts. Needs `"visibility": "hidden"`. Default: never. |
 | `closeWhen` | optional | `"all-answered"`: the round closes by itself once every voter has answered. `{ "all": "<value>" }`: it closes by itself once every voter has answered that, the `value` of one of the listed options (otherwise someone presses Reveal, or the `timer` runs out). Who the voters are, and when this is checked: see [How a round goes](#how-a-round-goes). Default: someone presses Reveal. |
-| `timer` | optional | `{ "seconds": N }`, a whole number of seconds from `timerMin` to `timerMax` (see [Limits](#limits)). The ballot stays locked until someone in the room presses Start; then everyone sees the countdown, and when it runs out the round closes by itself, with `defaultValue` for whoever hasn't answered. Reveal still closes it early. Needs `closeWhen`. Default: no countdown. |
+| `timer` | optional | `{ "seconds": N }`, a whole number of seconds from `timerMin` to `timerMax` (see [Limits](#limits)). The ballot stays locked until someone in the room presses Start; then everyone sees the countdown, and when it runs out the round closes by itself, with `defaultValue` for whoever hasn't answered. Reveal still closes it early. Needs `closeWhen`. With `"autostart": true` nobody presses Start: the countdown starts by itself as soon as the round is being voted on and someone is in the room, and `seconds` may be as short as `autostartMin`. Default: no countdown. |
 | `record` | optional | `false`: the round isn't saved to the history. Default: it is. |
-| `next` | optional | A list of [rules](#a-next-rule) for what to play after the round closed by itself or its `timer` ran out (not after Reveal). Needs `closeWhen`. Default: none. |
+| `next` | optional | A list of [rules](#a-next-rule) for what to play after the round closed by itself or its `timer` ran out (not after Reveal). Needs `closeWhen`. Not with `script`. Default: none. |
+| `script` | optional | Makes the kind a game: variables, dice and scenes. See [Scripted kinds (games)](#scripted-kinds-games). Default: none. |
 
 ### An option
 
@@ -157,10 +159,11 @@ at the first stage. If no rule matches, the round is revealed as usual. A chain 
 | `text` | 200 | Characters the room can type into a `text` or `url` setting. |
 | `rules` | 4 | Rules in `next`. |
 | `depth` | 3 | Kinds in a chain of `next` rules, the first stage included. |
-| `bytes` | 4096 | Size of a `kind.json`. |
+| `bytes` | 4096 | Size of a `kind.json`. A game has its own limit, `gameBytes`. |
 | `kinds` | 24 | Kinds in the plugins folder. |
 | `timerMin` | 10 | Fewest seconds in a `timer`. |
 | `timerMax` | 600 | Most seconds in a `timer`. |
+| `autostartMin` | 3 | Fewest seconds in a `timer` with `autostart`. |
 
 In the app a person can save 20 voting types and a team can have 12 of them on.
 
@@ -209,6 +212,112 @@ In the app a person can save 20 voting types and a team can have 12 of them on.
 | A warm-up question that isn't kept | `"record": false` |
 | A first question decides which vote follows | `"closeWhen": "all-answered"` and `next`, one kind per stage |
 | A scale from 1 to 5 (or 1 to 10) | One option per step, each with a `weight` |
+| A countdown that starts by itself | `"timer": { "seconds": N, "autostart": true }` |
+| A game, a quiz, an adventure: scores, dice, branching | A `script`: see [Scripted kinds (games)](#scripted-kinds-games) |
+
+## Scripted kinds (games)
+
+A kind with a `script` is a game: a small state machine played one round at a time. It keeps a
+few whole-number variables, can roll a die, and after each round picks which scene comes next
+from the answers and the variables. Use it for team games, quizzes and adventures; an estimate
+never needs it. A game is still one JSON, in one plugin folder or one saved voting type.
+
+### The shape
+
+- The kind itself is the first scene, the **root**. Its `script` holds the game's `vars`, its
+  other `scenes` and, optionally, `maxSteps`.
+- Each entry of `scenes` is a complete kind (every key and check on this page applies) with a
+  scene `id` that is unique among the scenes and isn't the root's `id`. A scene's own `script`
+  may only have `roll` and `rules`. No scene, root included, has `next`.
+- A scene is played as one round. When the round closes **by itself** (its `closeWhen`, or its
+  `timer` running out), the scene's script runs: it draws the `roll`, then tries the `rules` in
+  order; the first that matches applies its `set`s and goes to its `goto`. The room then plays
+  that scene: answers cleared, its prompt, options and results take over. When no rule matches,
+  or the matching rule has no `goto`, the round is revealed as usual: the game ends there.
+- **Reveal never runs a script.** It shows the scene being played, as it is, and the game stops.
+- **New Round** starts again at the root, with the variables back at their start values.
+- Each `goto` is one step. Once a run has taken `maxSteps` steps, a rule with a `goto` that
+  matches does nothing at all (no roll is kept, no `set` applied) and the round is revealed.
+- In a game the `prompt` of every scene may be up to `scenePrompt` characters, and `{name}` may
+  also name a variable or `roll` (a `text` setting of that name wins, but the check refuses such
+  a clash anyway). The prompt is how players see the variables: write them in.
+
+### `script` keys
+
+| Key |  | Value |
+| --- | --- | --- |
+| `vars` | root, optional | `{ "name": start }`: 1 to `vars` variables, whole numbers within ±`intMax`. Names are camelCase like a setting's `key`, not `roll`, `votes`, `mean` or `count`, and not the `key` of any setting in the game. |
+| `scenes` | root, required for a game | 1 to `scenes` kinds, as above. A `script` without `scenes` is refused in a `kind.json`. |
+| `maxSteps` | root, optional | 1 to `maxSteps`: how many `goto`s one run may take. Default: 300. |
+| `roll` | any scene, optional | N, from 2 to `rollMax`: before the rules are tried, draw a whole number from 1 to N into `roll`. Without it, `roll` keeps its last value (0 at the start). |
+| `rules` | any scene, optional | 1 to `scriptRules` rules, first match wins. Needs `closeWhen`. |
+
+### A rule
+
+| Key |  | Value |
+| --- | --- | --- |
+| `when` | optional | One condition, or a list of 1 to `conditions` that must all hold. Default: always matches. |
+| `set` | optional | A list of 1 to `sets` assignments, `["name", op, operand]`, applied in order. `name` is a variable from `vars` (not `roll`). |
+| `goto` | optional | The `id` of one of the game's scenes, never the root (add a start scene to loop back to the beginning). A scene may go to itself. Default: the round is revealed and the game ends. |
+
+Conditions:
+
+- `{ "all": "<value>" }`: everyone answered that. `{ "any": "<value>" }`: at least one did.
+- `{ "top": "<value>" }`: that option alone was chosen most. A tie never matches.
+- `{ "is": [a, op, b] }`: compares two operands; `op` is `"="`, `"!="`, `"<"`, `"<="`, `">"` or
+  `">="`.
+
+`<value>` is one of the scene's listed options. `all`, `any` and `top` never match a round with
+no answers at all.
+
+A `set` op is `"="`, `"+"`, `"-"`, `"*"`, `"/"` (drops the remainder, toward zero) or `"%"`
+(the remainder). Dividing by 0 gives 0. Every result is held within ±`intMax`.
+
+An operand is a whole number within ±`intMax`, or one of these names:
+
+| Name | Its value |
+| --- | --- |
+| a variable | Its current value. |
+| `roll` | The last roll; 0 before any. |
+| `votes` | How many answers the round closed with. |
+| `count.<value>` | How many chose that option (one of the scene's listed options). |
+| `mean` | The average `weight` of the chosen options, rounded to the nearest whole number (halves up); 0 when none has a weight. |
+
+The answers a script sees are the ones the round closes with: every voter's answer, with
+`defaultValue` for whoever didn't answer. With no `defaultValue` and nobody answering, `votes`,
+`mean` and every `count.<value>` are 0.
+
+### Game limits
+
+| Limit | Value | What it caps |
+| --- | --- | --- |
+| `scenes` | 40 | Scenes in `script.scenes` (the root comes on top). |
+| `vars` | 8 | Variables in `script.vars`. |
+| `scriptRules` | 8 | Rules in a scene's `script.rules`. |
+| `conditions` | 4 | Conditions in a rule's `when`. |
+| `sets` | 4 | Assignments in a rule's `set`. |
+| `intMax` | 1000000 | Every number a script holds or works out stays within ± this. |
+| `maxSteps` | 1000 | Largest `script.maxSteps`. |
+| `rollMax` | 100 | Largest `script.roll`. |
+| `scenePrompt` | 300 | Characters in a game's `prompt` (root and scenes), instead of `prompt`. |
+| `gameBytes` | 32768 | Size of a game's JSON with all whitespace taken out, instead of `bytes`. |
+
+### Writing a game
+
+- Give every scene its own option values (`s3-attack`, not `attack`). An answer sent just as the
+  scene changes lands in the next scene, and only counts there if that value exists there.
+- A listed kind needs two options, so a scene that only tells the story gets two silly buttons
+  (`"Ouch"`, `"Blame the process"`), `"closeWhen": "all-answered"`, a short autostart timer and
+  `"record": false`.
+- `defaultValue` with `"timer": { "seconds": N, "autostart": true }` is "decide in time, or
+  this happens": the countdown starts by itself, and silence picks the default.
+- Endings are scenes without `rules` (or whose rules end without a `goto`). Give them
+  `closeWhen` and an autostart timer so the result shows by itself.
+- Votes are visible to anyone who opens the browser's developer tools: no secrets.
+- For a game in the repository, the check measures the file with its whitespace removed,
+  because the repository's formatter spreads it over many lines.
+
+The last of the [examples](#examples) is a complete small game.
 
 ## What a kind can't do
 
@@ -217,13 +326,13 @@ Schema 1 is one answer per person, picked from a list. It has no way to express:
 - **More than one answer per person**: multi-select, ranking, spreading dots or points.
 - **Answers that aren't a pick from a list**: free text, a typed number, a slider.
 - **Its own look or code**: images, colours, layouts, HTML, CSS, scripts, links in options.
-- **Other rules for closing or counting**: a countdown that starts by itself or can be paused, a
-  quorum or majority, a median or any other formula,
-  votes that weigh more for some people, results only some people see.
+- **Other rules for closing or counting**: a countdown that can be paused, a quorum, a median,
+  votes that weigh more for some people, results only some people see. (A game's `script` can
+  count votes and do integer sums with them, but only to choose the next scene.)
 - **Roles**: a host with special rights, settings only one person may edit, a vote for some
   people only.
-- **More than one question in a round**, or a next stage that uses the answers of the one before.
-  `next` only chooses which kind follows.
+- **More than one question in a round.** A next stage can't show the answers of the one before;
+  a game's `script` can only turn them into numbers in its variables.
 - **Anything outside the round**: reading or writing tickets, calling other systems, changing
   the room's own texts and buttons.
 
@@ -368,5 +477,91 @@ optional ticket link** (`apps/planning-poker/plugins/planning-poker-100/kind.jso
   "reclickClears": true,
   "visibility": "hidden",
   "results": { "layout": "per-person", "stat": "mean", "celebrate": "unanimous" }
+}
+```
+
+**A small game: a die, a loop, two endings** (a much smaller cousin of
+`apps/planning-poker/plugins/dungeon-standup/kind.json`, a 38-scene adventure):
+
+```json
+{
+  "schema": 1,
+  "id": "prod-is-down",
+  "title": "Prod is down",
+  "prompt": "🔥 Prod is down. You have {tries} deploys. Read the logs first (each reader makes a fix likelier), or restart and hope?",
+  "options": [
+    { "value": "p0-logs", "label": "Read the logs", "icon": "📜" },
+    { "value": "p0-restart", "label": "Restart and hope", "icon": "🔁" }
+  ],
+  "ballot": "radios",
+  "defaultValue": "p0-restart",
+  "visibility": "live",
+  "results": { "layout": "per-option", "stat": "mode" },
+  "closeWhen": "all-answered",
+  "timer": { "seconds": 30, "autostart": true },
+  "script": {
+    "vars": { "tries": 3, "odds": 6 },
+    "maxSteps": 20,
+    "rules": [{ "set": [["odds", "-", "count.p0-logs"]], "goto": "deploy" }],
+    "scenes": [
+      {
+        "schema": 1,
+        "id": "deploy",
+        "title": "Prod is down: deploy",
+        "prompt": "A d6 of {odds} or more fixes it. Deploys left: {tries}.",
+        "options": [
+          { "value": "p1-ship", "label": "Ship the fix", "icon": "🚢" },
+          { "value": "p1-pray", "label": "Ship and pray", "icon": "🙏" }
+        ],
+        "ballot": "radios",
+        "defaultValue": "p1-ship",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "none" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 10, "autostart": true },
+        "record": false,
+        "script": {
+          "roll": 6,
+          "rules": [
+            { "when": { "is": ["roll", ">=", "odds"] }, "goto": "fixed" },
+            { "when": { "is": ["tries", "<=", 1] }, "goto": "outage" },
+            { "set": [["tries", "-", 1]], "goto": "deploy" }
+          ]
+        }
+      },
+      {
+        "schema": 1,
+        "id": "fixed",
+        "title": "Prod is up",
+        "prompt": "🎉 The d6 said {roll}. Prod is back. Nobody touch anything.",
+        "options": [
+          { "value": "p2-gg", "label": "GG", "icon": "🎉" },
+          { "value": "p2-nap", "label": "Take a nap", "icon": "💤" }
+        ],
+        "ballot": "radios",
+        "defaultValue": "p2-gg",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "mode", "celebrate": "unanimous" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 20, "autostart": true }
+      },
+      {
+        "schema": 1,
+        "id": "outage",
+        "title": "Prod is still down",
+        "prompt": "💀 The d6 said {roll}. Out of deploys. Time for a status page.",
+        "options": [
+          { "value": "p3-f", "label": "Press F", "icon": "🪦" },
+          { "value": "p3-blame", "label": "Blame DNS", "icon": "🌐" }
+        ],
+        "ballot": "radios",
+        "defaultValue": "p3-f",
+        "visibility": "live",
+        "results": { "layout": "per-person", "stat": "mode" },
+        "closeWhen": "all-answered",
+        "timer": { "seconds": 20, "autostart": true }
+      }
+    ]
+  }
 }
 ```
