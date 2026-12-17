@@ -21,6 +21,8 @@ import {
   weeklyTargetMinutes,
 } from "../../../shared/domain";
 import { payPeriodSummary } from "../../../shared/settings/model";
+import type { TimeClock } from "../../../shared/time-entry";
+import { TimeField } from "../../components/TimeField";
 
 export const WEEKDAYS: readonly { value: Weekday; short: string; long: string }[] = [
   { value: 1, short: "Mon", long: "Monday" },
@@ -34,33 +36,32 @@ export const WEEKDAYS: readonly { value: Weekday; short: string; long: string }[
 
 /* ── Inputs ───────────────────────────────────────────────────────────── */
 
-/** A native time input ("HH:MM", 24-hour value whatever the display). */
+/** A typed time ("HH:MM" value), saved when the field is left. */
 export function TimeInput({
   label,
   value,
   onChange,
+  clock,
   disabled = false,
   hint,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  clock: TimeClock;
   disabled?: boolean;
   hint?: string;
 }) {
   return (
-    <wa-input
-      type="time"
+    <TimeField
       label={label}
       value={value}
+      clock={clock}
       disabled={disabled}
-      hint={hint ?? ""}
+      {...(hint ? { hint } : {})}
       className="sg-settings-time"
-      onChange={(e) => {
-        const next = String((e.target as WaInput).value ?? "");
-        if (/^\d{2}:\d{2}$/.test(next)) onChange(next);
-      }}
-    ></wa-input>
+      onCommit={onChange}
+    />
   );
 }
 
@@ -190,9 +191,11 @@ export function WeekdayPicker({
 export function ScheduleGrid({
   value,
   onChange,
+  clock = "24",
 }: {
   value: WeekSchedule;
   onChange: (next: WeekSchedule) => void;
+  clock?: TimeClock;
 }) {
   const setDay = (index: number, patch: Partial<DaySchedule>) => {
     const next = value.map((d, i) => (i === index ? { ...d, ...patch } : d));
@@ -231,17 +234,15 @@ export function ScheduleGrid({
                 options={TARGET_OPTIONS}
                 onChange={(targetMinutes) => setDay(i, { targetMinutes })}
               />
-              <wa-input
-                type="time"
+              <TimeField
                 label={`${d.long} start`}
                 className="sg-hide-label sg-settings-time"
                 value={day.start}
+                clock={clock}
+                nudge={false}
                 disabled={day.targetMinutes === 0}
-                onChange={(e) => {
-                  const start = String((e.target as WaInput).value ?? "");
-                  if (/^\d{2}:\d{2}$/.test(start)) setDay(i, { start });
-                }}
-              ></wa-input>
+                onCommit={(start) => setDay(i, { start })}
+              />
             </div>
           );
         })}

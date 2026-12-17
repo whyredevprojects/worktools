@@ -111,6 +111,44 @@
   background: var(--wa-color-neutral-fill-quiet);
 }
 
+/* In and Out open that stretch of work, cursor in the start or the end. */
+.sg-timesheet-time {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: var(--wa-space-3xs);
+  margin: calc(-1 * var(--wa-space-3xs));
+  border-radius: var(--wa-border-radius-s);
+  text-decoration: underline dotted var(--wa-color-surface-border);
+  text-underline-offset: 0.2em;
+}
+
+.sg-timesheet-time:hover {
+  background: var(--wa-color-neutral-fill-quiet);
+  color: var(--wa-color-text-normal);
+}
+
+.sg-timesheet-time:focus-visible {
+  outline: var(--wa-focus-ring);
+  outline-offset: var(--wa-focus-ring-offset);
+}
+
+.sg-timesheet-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wa-space-3xs);
+  font-size: var(--wa-font-size-xs);
+  text-decoration: none;
+  opacity: 0.7;
+}
+
+.sg-timesheet-day-row:hover .sg-timesheet-add,
+.sg-timesheet-add:focus-visible {
+  opacity: 1;
+}
+
 .sg-timesheet-subtotal :is(th, td) {
   font-weight: var(--wa-font-weight-bold);
   border-block-end: var(--wa-border-width-m) solid var(--wa-color-text-normal);
@@ -185,6 +223,23 @@
 }
 
 .sg-timesheet-row-button:hover .sg-timesheet-span {
+  text-decoration: underline;
+}
+
+.sg-timesheet-detail-item {
+  display: inline-flex;
+  inline-size: auto;
+  align-items: center;
+  gap: var(--wa-space-xs);
+  padding-block: var(--wa-space-3xs);
+}
+
+.sg-timesheet-detail-item wa-icon {
+  color: var(--wa-color-text-quiet);
+  font-size: var(--wa-font-size-xs);
+}
+
+.sg-timesheet-detail-item:hover > span:first-child {
   text-decoration: underline;
 }
 

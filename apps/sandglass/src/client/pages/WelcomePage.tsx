@@ -84,7 +84,7 @@ export function WelcomePage() {
               Sandglass counts each day down to zero. Set the hours you owe on each day; days off
               are 0:00.
             </p>
-            <ScheduleGrid value={schedule} onChange={setSchedule} />
+            <ScheduleGrid value={schedule} clock={s.display.clockFormat} onChange={setSchedule} />
           </section>
         ) : null}
 

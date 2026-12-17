@@ -176,7 +176,11 @@ function ScheduleSection({
   const device = deviceTimeZone();
   return (
     <Section id="schedule" title="Schedule" status={status}>
-      <ScheduleGrid value={settings.schedule} onChange={(schedule) => save({ schedule })} />
+      <ScheduleGrid
+        value={settings.schedule}
+        clock={settings.display.clockFormat}
+        onChange={(schedule) => save({ schedule })}
+      />
       <div>
         <wa-button
           size="s"
@@ -534,11 +538,13 @@ function RemindersSection({
         <div className="wa-grid wa-gap-m sg-settings-two-up">
           <TimeInput
             label="From"
+            clock={settings.display.clockFormat}
             value={settings.quietHours.start}
             onChange={(start) => save({ quietHours: { ...settings.quietHours, start } })}
           />
           <TimeInput
             label="Until"
+            clock={settings.display.clockFormat}
             value={settings.quietHours.end}
             onChange={(end) => save({ quietHours: { ...settings.quietHours, end } })}
           />

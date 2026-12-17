@@ -4,12 +4,12 @@
  * punches are marked as edited.
  */
 
-import type WaInput from "@awesome.me/webawesome/dist/components/input/input.js";
 import { useState } from "react";
 import type { SettingsDto } from "../../../shared/api/common";
 import { formatClock, type Instant } from "../../../shared/domain";
 import { earlierOptions } from "../../../shared/now/earlier";
 import { instantOnWorkDate } from "../../../shared/now/model";
+import { TimeField } from "../../components/TimeField";
 import { Dialog } from "../../components/ui";
 
 export function StartedEarlierDialog({
@@ -33,7 +33,7 @@ export function StartedEarlierDialog({
   expectedStart: Instant | null;
   notBefore: Instant | null;
 }) {
-  const [custom, setCustom] = useState("");
+  const [custom, setCustom] = useState<string | null>("");
   const [error, setError] = useState<string | null>(null);
   const clock = (at: Instant) => formatClock(at, timeZone, settings.display.clockFormat);
   const options = earlierOptions(now, expectedStart, notBefore, clock);
@@ -64,6 +64,10 @@ export function StartedEarlierDialog({
           className="wa-cluster wa-gap-xs wa-align-items-end"
           onSubmit={(e) => {
             e.preventDefault();
+            if (custom === null) {
+              setError("That isn't a time: try 8:45 or 0845.");
+              return;
+            }
             if (!custom) return;
             const at = instantOnWorkDate(date, custom, timeZone, settings.rolloverHour);
             if (at > now) {
@@ -73,13 +77,17 @@ export function StartedEarlierDialog({
             pick(at);
           }}
         >
-          <wa-input
-            type="time"
+          <TimeField
             label="Another time"
-            value={custom}
+            value={custom ?? ""}
+            clock={settings.display.clockFormat}
             required
-            onInput={(e) => setCustom(String((e.target as WaInput).value ?? ""))}
-          ></wa-input>
+            nudge={false}
+            onChange={(v) => {
+              setError(null);
+              setCustom(v);
+            }}
+          />
           <wa-button type="submit" variant="neutral" disabled={!custom}>
             Clock in
           </wa-button>

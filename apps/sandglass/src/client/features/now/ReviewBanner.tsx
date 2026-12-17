@@ -4,14 +4,15 @@
  * the day counts only up to the moment it hit zero.
  */
 
-import type WaInput from "@awesome.me/webawesome/dist/components/input/input.js";
 import { useQueryClient } from "@tanstack/react-query";
 import { weekdayName } from "@workspace/dates";
 import { useState } from "react";
 import type { SettingsDto } from "../../../shared/api/common";
 import type { ReviewDto } from "../../../shared/api/now";
 import { formatClock, type Instant, REVIEW_END_LABELS } from "../../../shared/domain";
+import { timeOf } from "../../../shared/export/edit-time";
 import { instantOnWorkDate } from "../../../shared/now/model";
+import { TimeField } from "../../components/TimeField";
 import { errorMessage } from "../../lib/api";
 import { showToast } from "../../lib/toast";
 import { resolveReview } from "./queries";
@@ -30,7 +31,7 @@ function ReviewItem({
   settings: SettingsDto;
 }) {
   const qc = useQueryClient();
-  const [custom, setCustom] = useState("");
+  const [custom, setCustom] = useState<string | null>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { day } = review;
@@ -86,14 +87,15 @@ function ReviewItem({
             void resolve(instantOnWorkDate(day.date, custom, day.timeZone, settings.rolloverHour));
           }}
         >
-          <wa-input
-            type="time"
+          <TimeField
             size="s"
             label="Another time"
-            value={custom}
+            value={custom ?? ""}
+            clock={settings.display.clockFormat}
             required
-            onInput={(e) => setCustom(String((e.target as WaInput).value ?? ""))}
-          ></wa-input>
+            fallback={() => timeOf(review.segmentStart, day.timeZone)}
+            onChange={setCustom}
+          />
           <wa-button size="s" type="submit" variant="neutral" disabled={busy || !custom}>
             Save
           </wa-button>

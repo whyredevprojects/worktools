@@ -7,13 +7,17 @@
  * rest: Copy table (TSV), tap a cell to copy it, Download CSV, Print (light
  * scheme, no colour), remembered format and rounding, mark as submitted,
  * and the days that need a look listed at the top.
+ *
+ * Times are edited in place: the In and Out cells open that stretch of work
+ * with the cursor in its start or end, a day with nothing punched offers
+ * Add, and the row's detail lists every stretch and time away to tap.
  */
 
 import "@awesome.me/webawesome/dist/components/copy-button/copy-button.js";
 import { isValidDate } from "@workspace/dates";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
-import type { SettingsDto, WorkDayDto } from "../../shared/api";
+import type { AbsenceDto, SegmentDto, SettingsDto, WorkDayDto } from "../../shared/api";
 import type { TimesheetDto } from "../../shared/api/timesheet";
 import {
   type ClockFormat,
@@ -43,15 +47,26 @@ import {
   toTsv,
 } from "../../shared/export/timesheet";
 import { LoadError, PageHeader, Segmented, SkeletonCards } from "../components/ui";
+import { AbsenceDialog, SegmentDialog, type TimeFocus } from "../features/timesheet/DayEditors";
 import { useSetSubmitted, useTimesheet } from "../features/timesheet/queries";
 import { useClock } from "../hooks/useClock";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { errorMessage } from "../lib/api";
 import { liveTotals } from "../lib/live";
-import { useMeData, useUpdateSettings } from "../lib/queries";
+import { useMeData, useTags, useUpdateSettings } from "../lib/queries";
 import { showToast } from "../lib/toast";
 import { paths } from "../paths";
 import "../styles/timesheet.css";
+
+/** What the timesheet's edit dialog is open on. */
+type Editing =
+  | { date: string; kind: "segment"; row: SegmentDto | null; focus: TimeFocus }
+  | { date: string; kind: "absence"; row: AbsenceDto | null; focus: TimeFocus };
+
+type OnEdit = (e: Editing) => void;
+
+const focusFor = (row: { end: Instant | null } | null): TimeFocus =>
+  row !== null && row.end === null ? "end" : "start";
 
 export function TimesheetPage() {
   const { periodStart } = useParams();
@@ -220,6 +235,18 @@ function SheetView({
   const submitted = data.submittedAt !== null;
   const tableText = toTsv(timesheetTable(sheet, display));
   const byDate = new Map(data.days.map((d) => [d.date, d]));
+  const tags = useTags();
+  const [editing, setEditing] = useState<Editing | null>(null);
+  // Keep the last day while the dialog animates closed.
+  const [lastDate, setLastDate] = useState<string | null>(null);
+  const edit: OnEdit = (e) => {
+    setLastDate(e.date);
+    setEditing(e);
+  };
+  const close = () => setEditing(null);
+  // Mounted closed from the start: a wa-dialog first rendered already open
+  // skips its open sequence, so it wouldn't focus the field asked for.
+  const editDay = (lastDate ? byDate.get(lastDate) : undefined) ?? data.days[0];
 
   return (
     <>
@@ -329,8 +356,10 @@ function SheetView({
                   row={row}
                   day={byDate.get(row.date)}
                   today={row.date === today}
+                  future={row.date > today}
                   clock={display.clockFormat}
                   now={now}
+                  onEdit={edit}
                 />
               ))}
               <tr className="sg-timesheet-subtotal">
@@ -357,6 +386,30 @@ function SheetView({
       </div>
 
       <SubmitSection data={data} />
+
+      {editDay ? (
+        <>
+          <SegmentDialog
+            open={editing?.kind === "segment"}
+            day={editDay}
+            segment={editing?.kind === "segment" ? editing.row : null}
+            rolloverHour={settings.rolloverHour}
+            clock={display.clockFormat}
+            focus={editing?.focus ?? "start"}
+            onClose={close}
+          />
+          <AbsenceDialog
+            open={editing?.kind === "absence"}
+            day={editDay}
+            absence={editing?.kind === "absence" ? editing.row : null}
+            tags={tags.data ?? []}
+            rolloverHour={settings.rolloverHour}
+            clock={display.clockFormat}
+            focus={editing?.focus ?? "start"}
+            onClose={close}
+          />
+        </>
+      ) : null}
     </>
   );
 }
@@ -365,17 +418,28 @@ function DayRow({
   row,
   day,
   today,
+  future,
   clock,
   now,
+  onEdit,
 }: {
   row: TimesheetRow;
   day: WorkDayDto | undefined;
   today: boolean;
+  future: boolean;
   clock: ClockFormat;
   now: Instant;
+  onEdit: OnEdit;
 }) {
   const [open, setOpen] = useState(false);
   const time = (at: Instant | null) => (at === null ? "" : formatClock(at, row.timeZone, clock));
+  const segments = [...(day?.segments ?? [])].sort((a, b) => a.start - b.start);
+  const first = segments[0];
+  // The stretch that ends the day: the open one, else the latest end.
+  const last =
+    segments.find((s) => s.end === null) ??
+    [...segments].sort((a, b) => (a.end ?? 0) - (b.end ?? 0)).at(-1);
+  const when = shortDate(row.date);
   const detailId = `sg-ts-detail-${row.date}`;
   const classes = ["sg-timesheet-day-row"];
   if (today) classes.push("sg-timesheet-today");
@@ -413,8 +477,46 @@ function DayRow({
             </wa-copy-button>
           )}
         </td>
-        <td>{time(row.firstIn)}</td>
-        <td>{time(row.lastOut)}</td>
+        <td>
+          {first ? (
+            <button
+              type="button"
+              className="sg-timesheet-time"
+              aria-label={`Change ${when} clock-in, ${time(row.firstIn) || "none"}`}
+              onClick={() =>
+                onEdit({ date: row.date, kind: "segment", row: first, focus: "start" })
+              }
+            >
+              {time(row.firstIn)}
+            </button>
+          ) : day && !future && row.targetMs > 0 && row.override === null ? (
+            <button
+              type="button"
+              className="sg-timesheet-time sg-timesheet-add sg-timesheet-noprint"
+              aria-label={`Add work on ${when}`}
+              onClick={() => onEdit({ date: row.date, kind: "segment", row: null, focus: "start" })}
+            >
+              <wa-icon name="plus"></wa-icon>
+              Add
+            </button>
+          ) : (
+            time(row.firstIn)
+          )}
+        </td>
+        <td>
+          {last ? (
+            <button
+              type="button"
+              className="sg-timesheet-time"
+              aria-label={`Change ${when} clock-out, ${time(row.lastOut) || "still open"}`}
+              onClick={() => onEdit({ date: row.date, kind: "segment", row: last, focus: "end" })}
+            >
+              {time(row.lastOut) || <span className="sg-quiet">open</span>}
+            </button>
+          ) : (
+            time(row.lastOut)
+          )}
+        </td>
         <td>{row.breakMs > 0 ? formatDurationHm(row.breakMs) : ""}</td>
         <td>
           <RowNotes row={row} />
@@ -423,7 +525,14 @@ function DayRow({
       {open ? (
         <tr className="sg-timesheet-detail" id={detailId}>
           <td colSpan={6}>
-            <RowDetail row={row} day={day} clock={clock} now={now} />
+            <RowDetail
+              row={row}
+              day={day}
+              future={future}
+              clock={clock}
+              now={now}
+              onEdit={onEdit}
+            />
           </td>
         </tr>
       ) : null}
@@ -463,13 +572,17 @@ function RowNotes({ row }: { row: TimesheetRow }) {
 function RowDetail({
   row,
   day,
+  future,
   clock,
   now,
+  onEdit,
 }: {
   row: TimesheetRow;
   day: WorkDayDto | undefined;
+  future: boolean;
   clock: ClockFormat;
   now: Instant;
+  onEdit: OnEdit;
 }) {
   const span = (s: Instant, e: Instant | null) =>
     `${formatClock(s, row.timeZone, clock)}–${e === null ? "now" : formatClock(e, row.timeZone, clock)}`;
@@ -478,13 +591,16 @@ function RowDetail({
       key: s.id,
       at: s.start,
       text: `Work ${span(s.start, s.end)} (${formatDurationHm((s.end ?? now) - s.start)})`,
+      edit: { date: row.date, kind: "segment", row: s, focus: focusFor(s) } satisfies Editing,
     })),
     ...(day?.absences ?? []).map((a) => ({
       key: a.id,
       at: a.start,
       text: `Away ${span(a.start, a.end)} (${formatDurationHm((a.end ?? now) - a.start)})${a.note ? ` · ${a.note}` : ""}`,
+      edit: { date: row.date, kind: "absence", row: a, focus: focusFor(a) } satisfies Editing,
     })),
   ].sort((a, b) => a.at - b.at);
+  const editable = day !== undefined && !future;
   return (
     <div className="wa-stack wa-gap-xs">
       <p className="wa-heading-s">{longDate(row.date)}</p>
@@ -493,7 +609,20 @@ function RowDetail({
       ) : (
         <ul className="wa-stack wa-gap-3xs wa-list-plain">
           {items.map((i) => (
-            <li key={i.key}>{i.text}</li>
+            <li key={i.key}>
+              {editable ? (
+                <button
+                  type="button"
+                  className="sg-timesheet-row-button sg-timesheet-detail-item"
+                  onClick={() => onEdit(i.edit)}
+                >
+                  <span>{i.text}</span>
+                  <wa-icon name="pen" label="Change"></wa-icon>
+                </button>
+              ) : (
+                i.text
+              )}
+            </li>
           ))}
         </ul>
       )}
@@ -503,9 +632,31 @@ function RowDetail({
           ? ` (${formatDurationHm(row.overrideCreditMs)} from the day type, not on the log)`
           : ""}
       </p>
-      <Link to={paths.day(row.date)} className="sg-timesheet-noprint">
-        Edit this day
-      </Link>
+      <div className="wa-cluster wa-gap-s sg-timesheet-noprint">
+        {editable ? (
+          <>
+            <wa-button
+              size="s"
+              appearance="outlined"
+              variant="neutral"
+              onClick={() => onEdit({ date: row.date, kind: "segment", row: null, focus: "start" })}
+            >
+              <wa-icon slot="start" name="plus"></wa-icon>
+              Add work
+            </wa-button>
+            <wa-button
+              size="s"
+              appearance="outlined"
+              variant="neutral"
+              onClick={() => onEdit({ date: row.date, kind: "absence", row: null, focus: "start" })}
+            >
+              <wa-icon slot="start" name="plus"></wa-icon>
+              Add time away
+            </wa-button>
+          </>
+        ) : null}
+        <Link to={paths.day(row.date)}>Open the day</Link>
+      </div>
     </div>
   );
 }

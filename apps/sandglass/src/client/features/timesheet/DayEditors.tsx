@@ -1,7 +1,8 @@
 /**
  * The day view's edit dialogs: a stretch of work, time away, and the day
  * type (holiday, PTO, sick, custom target). Times are typed as wall-clock
- * times on the work day in the day's own zone (see ./time). The server
+ * times on the work day in the day's own zone (see shared/export/edit-time),
+ * typed freely in a TimeField ("930", "5:15p"). The server
  * refuses overlaps, future times and ends before starts; its message is
  * shown in the dialog.
  */
@@ -19,6 +20,8 @@ import {
 } from "../../../shared/domain";
 import { instantFor, timeOf } from "../../../shared/export/edit-time";
 import { hoursInputValue, parseHoursInput } from "../../../shared/export/labels";
+import type { TimeClock } from "../../../shared/time-entry";
+import { TimeField } from "../../components/TimeField";
 import { Dialog, Segmented } from "../../components/ui";
 import { useDaySubmit } from "./useDaySubmit";
 
@@ -34,36 +37,47 @@ function ErrorText({ message }: { message: string | null }) {
   );
 }
 
+/** Which time a dialog puts the cursor in when it opens. */
+export type TimeFocus = "start" | "end";
+
 function TimeFields({
   start,
   end,
   onStart,
   onEnd,
   endOptional,
+  clock,
+  focus,
 }: {
-  start: string;
-  end: string;
-  onStart: (v: string) => void;
-  onEnd: (v: string) => void;
+  start: string | null;
+  end: string | null;
+  onStart: (v: string | null) => void;
+  onEnd: (v: string | null) => void;
   endOptional?: boolean;
+  clock: TimeClock;
+  focus: TimeFocus;
 }) {
   return (
     <div className="wa-grid wa-gap-m sg-timesheet-times">
-      <wa-input
-        type="time"
+      <TimeField
         label="From"
         required
-        value={start}
-        onInput={(e) => onStart(inputValue(e))}
-      ></wa-input>
-      <wa-input
-        type="time"
+        clock={clock}
+        value={start ?? ""}
+        onChange={onStart}
+        focusOnOpen={focus === "start"}
+        fallback={() => end ?? ""}
+      />
+      <TimeField
         label="Until"
         required={!endOptional}
+        clock={clock}
         hint={endOptional ? "Leave empty while still running" : "Before 04:00 is the next morning"}
-        value={end}
-        onInput={(e) => onEnd(inputValue(e))}
-      ></wa-input>
+        value={end ?? ""}
+        onChange={onEnd}
+        focusOnOpen={focus === "end"}
+        fallback={() => start ?? ""}
+      />
     </div>
   );
 }
@@ -74,11 +88,20 @@ interface Times {
   error: string | null;
 }
 
-function readTimes(day: WorkDayDto, rolloverHour: number, start: string, end: string): Times {
-  const s = instantFor(day.date, start, day.timeZone, rolloverHour);
-  const e = end === "" ? null : instantFor(day.date, end, day.timeZone, rolloverHour);
+/** null is text that isn't a time (see TimeField). */
+function readTimes(
+  day: WorkDayDto,
+  rolloverHour: number,
+  start: string | null,
+  end: string | null,
+): Times {
+  const s = start ? instantFor(day.date, start, day.timeZone, rolloverHour) : null;
+  const e = end ? instantFor(day.date, end, day.timeZone, rolloverHour) : null;
+  if (start === null)
+    return { start: null, end: null, error: "The start isn't a time: try 9:30 or 0930." };
   if (s === null) return { start: null, end: null, error: "Enter a start time." };
-  if (end !== "" && e === null) return { start: s, end: null, error: "Enter an end time." };
+  if (end === null)
+    return { start: s, end: null, error: "The end isn't a time: try 17:45 or 1745." };
   return { start: s, end: e, error: null };
 }
 
@@ -89,6 +112,8 @@ export function SegmentDialog({
   day,
   segment,
   rolloverHour,
+  clock,
+  focus = "start",
   onClose,
 }: {
   open: boolean;
@@ -96,10 +121,13 @@ export function SegmentDialog({
   /** Null to add one. */
   segment: SegmentDto | null;
   rolloverHour: number;
+  clock: TimeClock;
+  /** The time to put the cursor in (the timesheet's In and Out cells). */
+  focus?: TimeFocus;
   onClose: () => void;
 }) {
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
+  const [start, setStart] = useState<string | null>("");
+  const [end, setEnd] = useState<string | null>("");
   const { busy, error, setError, submit, reset, warning } = useDaySubmit(day.date, onClose);
 
   useEffect(() => {
@@ -168,6 +196,8 @@ export function SegmentDialog({
           onStart={setStart}
           onEnd={setEnd}
           endOptional={isOpen}
+          clock={clock}
+          focus={focus}
         />
         {segment && !segment.edited ? (
           <p className="wa-caption-m sg-quiet">
@@ -176,6 +206,8 @@ export function SegmentDialog({
         ) : null}
         <ErrorText message={error} />
         {warning}
+        {/* Enter in any field saves (Web Awesome submits through a submit button). */}
+        <button type="submit" style={{ display: "none" }} aria-hidden="true" tabIndex={-1}></button>
       </form>
     </Dialog>
   );
@@ -191,6 +223,8 @@ export function AbsenceDialog({
   absence,
   tags,
   rolloverHour,
+  clock,
+  focus = "start",
   onClose,
 }: {
   open: boolean;
@@ -198,10 +232,12 @@ export function AbsenceDialog({
   absence: AbsenceDto | null;
   tags: readonly TagDto[];
   rolloverHour: number;
+  clock: TimeClock;
+  focus?: TimeFocus;
   onClose: () => void;
 }) {
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
+  const [start, setStart] = useState<string | null>("");
+  const [end, setEnd] = useState<string | null>("");
   const [tagId, setTagId] = useState<string>(UNTAGGED_VALUE);
   const [note, setNote] = useState("");
   const { busy, error, setError, submit, reset, warning } = useDaySubmit(day.date, onClose);
@@ -279,6 +315,8 @@ export function AbsenceDialog({
           onStart={setStart}
           onEnd={setEnd}
           endOptional={isOpen}
+          clock={clock}
+          focus={focus}
         />
         <wa-select
           label="Tag"
@@ -308,6 +346,8 @@ export function AbsenceDialog({
         ) : null}
         <ErrorText message={error} />
         {warning}
+        {/* Enter in any field saves (Web Awesome submits through a submit button). */}
+        <button type="submit" style={{ display: "none" }} aria-hidden="true" tabIndex={-1}></button>
       </form>
     </Dialog>
   );
@@ -432,6 +472,8 @@ export function OverrideDialog({
         ></wa-input>
         <ErrorText message={error} />
         {warning}
+        {/* Enter in any field saves (Web Awesome submits through a submit button). */}
+        <button type="submit" style={{ display: "none" }} aria-hidden="true" tabIndex={-1}></button>
       </form>
     </Dialog>
   );
