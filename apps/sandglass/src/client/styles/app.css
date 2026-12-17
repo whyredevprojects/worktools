@@ -350,3 +350,43 @@ a {
 .sg-notfound {
   padding-top: var(--wa-space-2xl);
 }
+
+/* ── Time fields (components/TimeField) ───────────────────────────────── */
+
+.sg-time-field {
+  min-inline-size: 0;
+}
+
+.sg-time-field-nudge {
+  display: inline-flex;
+  gap: var(--wa-space-3xs);
+}
+
+.sg-time-field-nudge button {
+  font: inherit;
+  font-size: var(--wa-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--wa-color-text-quiet);
+  background: var(--wa-color-neutral-fill-quiet);
+  border: none;
+  border-radius: var(--wa-border-radius-s);
+  padding: var(--wa-space-3xs) var(--wa-space-2xs);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.sg-time-field-nudge button:hover:not(:disabled) {
+  color: var(--wa-color-text-normal);
+  background: var(--wa-color-neutral-fill-normal);
+}
+
+.sg-time-field-nudge button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Not red: danger is for deleting data (theming.md). */
+.sg-time-field-invalid::part(hint) {
+  color: var(--wa-color-text-normal);
+  font-weight: var(--wa-font-weight-semibold);
+}

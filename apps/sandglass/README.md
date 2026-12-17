@@ -51,6 +51,12 @@ and replays them with the same id. Every write to day data (`/punch`, `/now`,
 `/days`) recomputes the user's next reminder through the
 `refreshRemindersAfterWrite` middleware.
 
+Times are typed, not picked: every time field is `components/TimeField.tsx`,
+a text field that reads "930", "9.30", "5:15p" or "1745" (`shared/time-entry.ts`),
+selects its value on focus, and steps 5 minutes with ↑/↓ or its −5/+5
+buttons. On the timesheet the In and Out cells open that stretch of work with
+the cursor in its start or end, and Enter saves.
+
 A forgotten clock-out is never closed silently: the day needs review
 (`/now` lists it, with one-tap answers). If the user clocks in on a later day
 first, the open segment is closed at the moment the countdown hit zero and

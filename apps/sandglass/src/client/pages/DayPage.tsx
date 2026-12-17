@@ -142,6 +142,8 @@ function DayView({ date }: { date: string }) {
             day={day.data}
             segment={editing?.kind === "segment" ? editing.row : null}
             rolloverHour={settings.rolloverHour}
+            clock={settings.display.clockFormat}
+            focus={editing?.kind === "segment" && editing.row?.end === null ? "end" : "start"}
             onClose={close}
           />
           <AbsenceDialog
@@ -150,6 +152,8 @@ function DayView({ date }: { date: string }) {
             absence={editing?.kind === "absence" ? editing.row : null}
             tags={tags.data ?? []}
             rolloverHour={settings.rolloverHour}
+            clock={settings.display.clockFormat}
+            focus={editing?.kind === "absence" && editing.row?.end === null ? "end" : "start"}
             onClose={close}
           />
           <OverrideDialog open={editing?.kind === "override"} day={day.data} onClose={close} />
