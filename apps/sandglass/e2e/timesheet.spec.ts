@@ -148,4 +148,58 @@ test.describe("timesheet", () => {
     await edit.getByRole("button", { name: "Save" }).click();
     await expect(edit.getByText("The end isn't a time")).toBeVisible();
   });
+
+  test("finishes a lunch never clocked back in from, then changes it", async ({ page }) => {
+    await createUser(page);
+    const worked = pastWeekday();
+    for (const [action, time] of [
+      ["clock_in", "09:00"],
+      ["lunch", "15:30"],
+    ] as const) {
+      await api(page.request, "POST", "/punch", {
+        clientId: crypto.randomUUID(),
+        action,
+        at: at(worked, time),
+      });
+    }
+    const period = payPeriodContaining(worked, DEFAULT_PAY_PERIOD);
+    const dialog = (name: string) =>
+      page.locator("wa-dialog[open]").filter({ has: page.getByRole("heading", { name }) });
+    const away = dialog("Edit time away");
+
+    // From the work itself, the dialog says what is in the way and leads there.
+    await page.goto(`/history/${worked}`);
+    await page.getByRole("button", { name: /09:00 – 15:30/ }).click();
+    const work = dialog("Edit work");
+    await work.getByRole("button", { name: "Finish the break" }).click();
+    await expect(work).toBeHidden();
+    await expect(away.getByLabel("Back at")).toBeVisible();
+    await away.getByRole("button", { name: "Cancel" }).click();
+    await expect(away).toBeHidden();
+
+    // Out opens the break the day stopped at.
+    await page.goto(`/timesheet/${period.start}`);
+    const row = page.locator(`tr[data-date="${worked}"]`);
+    await expect(row.getByRole("button", { name: /break, no end/ })).toBeVisible();
+    await row.getByRole("button", { name: /clock-out/ }).click();
+    await expect(away.getByLabel("Back at")).toBeFocused();
+    await page.keyboard.type("1600");
+    await away.getByLabel("Then worked until").fill("1800");
+    await away.getByRole("button", { name: "Save" }).click();
+    await expect(away).toBeHidden();
+    await expect(row.getByRole("button", { name: /clock-out, 18:00/ })).toBeVisible();
+    await expect(row.locator(".sg-timesheet-cell")).toHaveText("9.00");
+
+    // Break opens it again; the work around it follows.
+    await row.getByRole("button", { name: /break, paid/ }).click();
+    await away.getByLabel("Until").fill("16:30");
+    await away.getByRole("button", { name: "Save" }).click();
+    await expect(away).toBeHidden();
+    await expect(row.locator(".sg-timesheet-cell")).toHaveText("8.50");
+    const day = await getDay(page.request, worked);
+    expect(day.segments.map((x) => [x.start, x.end])).toEqual([
+      [at(worked, "09:00"), at(worked, "15:30")],
+      [at(worked, "16:30"), at(worked, "18:00")],
+    ]);
+  });
 });

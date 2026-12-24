@@ -9,8 +9,10 @@
  * and the days that need a look listed at the top.
  *
  * Times are edited in place: the In and Out cells open that stretch of work
- * with the cursor in its start or end, a day with nothing punched offers
- * Add, and the row's detail lists every stretch and time away to tap.
+ * with the cursor in its start or end (Out opens the break instead when the
+ * day stops at one never clocked back in from), Break opens the break, a day
+ * with nothing punched offers Add, and the row's detail lists every stretch
+ * and time away to tap.
  */
 
 import "@awesome.me/webawesome/dist/components/copy-button/copy-button.js";
@@ -243,7 +245,9 @@ function SheetView({
     setLastDate(e.date);
     setEditing(e);
   };
-  const close = () => setEditing(null);
+  // Only the dialog that is showing may close itself: one that hides because
+  // the other took over must not close that one too.
+  const close = (kind: Editing["kind"]) => () => setEditing((e) => (e?.kind === kind ? null : e));
   // Mounted closed from the start: a wa-dialog first rendered already open
   // skips its open sequence, so it wouldn't focus the field asked for.
   const editDay = (lastDate ? byDate.get(lastDate) : undefined) ?? data.days[0];
@@ -396,7 +400,10 @@ function SheetView({
             rolloverHour={settings.rolloverHour}
             clock={display.clockFormat}
             focus={editing?.focus ?? "start"}
-            onClose={close}
+            onClose={close("segment")}
+            onFinishBreak={(row) =>
+              edit({ date: editDay.date, kind: "absence", row, focus: "end" })
+            }
           />
           <AbsenceDialog
             open={editing?.kind === "absence"}
@@ -406,7 +413,7 @@ function SheetView({
             rolloverHour={settings.rolloverHour}
             clock={display.clockFormat}
             focus={editing?.focus ?? "start"}
-            onClose={close}
+            onClose={close("absence")}
           />
         </>
       ) : null}
@@ -439,6 +446,17 @@ function DayRow({
   const last =
     segments.find((s) => s.end === null) ??
     [...segments].sort((a, b) => (a.end ?? 0) - (b.end ?? 0)).at(-1);
+  const absences = day?.absences ?? [];
+  // Never clocked back in from: the day's end can only be set by finishing it.
+  const openBreak = absences.find((a) => a.end === null);
+  const onlyBreak = absences.length === 1 ? absences[0] : undefined;
+  const breakText = openBreak
+    ? today
+      ? "open"
+      : "no end"
+    : row.breakMs > 0
+      ? formatDurationHm(row.breakMs)
+      : "paid";
   const when = shortDate(row.date);
   const detailId = `sg-ts-detail-${row.date}`;
   const classes = ["sg-timesheet-day-row"];
@@ -509,7 +527,13 @@ function DayRow({
               type="button"
               className="sg-timesheet-time"
               aria-label={`Change ${when} clock-out, ${time(row.lastOut) || "still open"}`}
-              onClick={() => onEdit({ date: row.date, kind: "segment", row: last, focus: "end" })}
+              onClick={() =>
+                onEdit(
+                  openBreak
+                    ? { date: row.date, kind: "absence", row: openBreak, focus: "end" }
+                    : { date: row.date, kind: "segment", row: last, focus: "end" },
+                )
+              }
             >
               {time(row.lastOut) || <span className="sg-quiet">open</span>}
             </button>
@@ -517,7 +541,35 @@ function DayRow({
             time(row.lastOut)
           )}
         </td>
-        <td>{row.breakMs > 0 ? formatDurationHm(row.breakMs) : ""}</td>
+        <td>
+          {absences.length > 0 ? (
+            <button
+              type="button"
+              className="sg-timesheet-time"
+              aria-label={`Change ${when} break, ${breakText}`}
+              onClick={() => {
+                const target = openBreak ?? onlyBreak;
+                if (target) {
+                  onEdit({
+                    date: row.date,
+                    kind: "absence",
+                    row: target,
+                    focus: focusFor(target),
+                  });
+                } else {
+                  // Several: list them to pick from.
+                  setOpen(true);
+                }
+              }}
+            >
+              {openBreak || row.breakMs > 0 ? (
+                breakText
+              ) : (
+                <span className="sg-quiet">{breakText}</span>
+              )}
+            </button>
+          ) : null}
+        </td>
         <td>
           <RowNotes row={row} />
         </td>
@@ -584,19 +636,22 @@ function RowDetail({
   now: Instant;
   onEdit: OnEdit;
 }) {
+  const rolledOver = day !== undefined && now >= day.window.end;
   const span = (s: Instant, e: Instant | null) =>
-    `${formatClock(s, row.timeZone, clock)}–${e === null ? "now" : formatClock(e, row.timeZone, clock)}`;
+    e === null && rolledOver
+      ? `${formatClock(s, row.timeZone, clock)}–no end`
+      : `${formatClock(s, row.timeZone, clock)}–${e === null ? "now" : formatClock(e, row.timeZone, clock)} (${formatDurationHm((e ?? now) - s)})`;
   const items = [
     ...(day?.segments ?? []).map((s) => ({
       key: s.id,
       at: s.start,
-      text: `Work ${span(s.start, s.end)} (${formatDurationHm((s.end ?? now) - s.start)})`,
+      text: `Work ${span(s.start, s.end)}`,
       edit: { date: row.date, kind: "segment", row: s, focus: focusFor(s) } satisfies Editing,
     })),
     ...(day?.absences ?? []).map((a) => ({
       key: a.id,
       at: a.start,
-      text: `Away ${span(a.start, a.end)} (${formatDurationHm((a.end ?? now) - a.start)})${a.note ? ` · ${a.note}` : ""}`,
+      text: `Away ${span(a.start, a.end)}${a.note ? ` · ${a.note}` : ""}`,
       edit: { date: row.date, kind: "absence", row: a, focus: focusFor(a) } satisfies Editing,
     })),
   ].sort((a, b) => a.at - b.at);

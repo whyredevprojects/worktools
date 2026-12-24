@@ -66,7 +66,10 @@ function DayView({ date }: { date: string }) {
   const period = payPeriodContaining(date, settings.payPeriod);
   const timesheet = useTimesheet(period.start);
   const [editing, setEditing] = useState<Editing>(null);
-  const close = () => setEditing(null);
+  // Only the dialog that is showing may close itself: one that hides because
+  // the other took over must not close that one too.
+  const close = (kind: NonNullable<Editing>["kind"]) => () =>
+    setEditing((e) => (e?.kind === kind ? null : e));
   const navigate = useNavigate();
 
   const nav = (
@@ -144,7 +147,8 @@ function DayView({ date }: { date: string }) {
             rolloverHour={settings.rolloverHour}
             clock={settings.display.clockFormat}
             focus={editing?.kind === "segment" && editing.row?.end === null ? "end" : "start"}
-            onClose={close}
+            onClose={close("segment")}
+            onFinishBreak={(row) => setEditing({ kind: "absence", row })}
           />
           <AbsenceDialog
             open={editing?.kind === "absence"}
@@ -154,9 +158,13 @@ function DayView({ date }: { date: string }) {
             rolloverHour={settings.rolloverHour}
             clock={settings.display.clockFormat}
             focus={editing?.kind === "absence" && editing.row?.end === null ? "end" : "start"}
-            onClose={close}
+            onClose={close("absence")}
           />
-          <OverrideDialog open={editing?.kind === "override"} day={day.data} onClose={close} />
+          <OverrideDialog
+            open={editing?.kind === "override"}
+            day={day.data}
+            onClose={close("override")}
+          />
         </>
       )}
     </div>
@@ -210,8 +218,11 @@ function DayBody({
 }) {
   const totals = liveTotals(day, { maxSessionMinutes }, now);
   const clock = display.clockFormat;
+  const rolledOver = now >= day.window.end;
   const span = (s: Instant, e: Instant | null) =>
-    `${formatClock(s, day.timeZone, clock)} – ${e === null ? "now" : formatClock(e, day.timeZone, clock)}`;
+    `${formatClock(s, day.timeZone, clock)} – ${e === null ? (rolledOver ? "no end" : "now") : formatClock(e, day.timeZone, clock)}`;
+  const length = (s: Instant, e: Instant | null) =>
+    e === null && rolledOver ? "" : formatDurationHm(Math.max(0, (e ?? now) - s));
   const tagName = (id: string | null) =>
     id ? (tags.find((t) => t.id === id)?.name ?? "Untagged") : "Untagged";
   const tagColor = (id: string | null) => {
@@ -316,9 +327,7 @@ function DayBody({
                 >
                   <span className="wa-split wa-gap-s">
                     <span className="sg-timesheet-span">{span(s.start, s.end)}</span>
-                    <span className="sg-quiet">
-                      {formatDurationHm(Math.max(0, (s.end ?? now) - s.start))}
-                    </span>
+                    <span className="sg-quiet">{length(s.start, s.end)}</span>
                   </span>
                   <EditedMark row={s} zone={day.timeZone} clock={clock} />
                 </button>
@@ -353,14 +362,15 @@ function DayBody({
                       <span>{tagName(a.tagId)}</span>
                     </span>
                     <span className="sg-quiet">
-                      {formatDurationHm(Math.max(0, (a.end ?? now) - a.start))}
+                      {length(a.start, a.end)}
                       {a.allowanceId ? " · allowance" : ""}
                     </span>
                   </span>
                   {a.note ? <span className="wa-caption-m">{a.note}</span> : null}
                   {totals.droppedAbsenceIds.includes(a.id) ? (
                     <span className="wa-caption-s sg-quiet">
-                      Still open at rollover: not counted; the day ended when you stepped out.
+                      You never clocked back in, so the day ends here. Tap to say when you came back
+                      and when you left.
                     </span>
                   ) : null}
                   <EditedMark row={a} zone={day.timeZone} clock={clock} />
