@@ -23,15 +23,25 @@ export const addAbsenceSchema = z
   })
   .strict();
 
+/**
+ * Changing time away. `workedUntil` finishes a break that was never clocked
+ * back in from: with `end` (when you came back) it also adds the work from
+ * there until you left.
+ */
 export const editAbsenceSchema = z
   .object({
     start: instant.optional(),
     end: instant.optional(),
+    workedUntil: instant.optional(),
     tagId: entityId.nullable().optional(),
     note: note.nullable().optional(),
   })
   .strict()
-  .refine((v) => Object.values(v).some((x) => x !== undefined), "Nothing to change");
+  .refine((v) => Object.values(v).some((x) => x !== undefined), "Nothing to change")
+  .refine((v) => v.workedUntil === undefined || v.end !== undefined, {
+    path: ["workedUntil"],
+    message: "Say when you came back too",
+  });
 
 /**
  * "Set day type". Missing values come from defaultOverride(type, the day's

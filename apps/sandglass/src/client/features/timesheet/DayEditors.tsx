@@ -13,6 +13,7 @@ import type { AbsenceDto, SegmentDto, TagDto, WorkDayDto } from "../../../shared
 import {
   defaultOverride,
   effectiveTargetMinutes,
+  formatClock,
   formatHoursMinutes,
   OVERRIDE_LABELS,
   OVERRIDE_TYPES,
@@ -46,6 +47,8 @@ function TimeFields({
   onStart,
   onEnd,
   endOptional,
+  endLabel = "Until",
+  endHint,
   clock,
   focus,
 }: {
@@ -54,6 +57,8 @@ function TimeFields({
   onStart: (v: string | null) => void;
   onEnd: (v: string | null) => void;
   endOptional?: boolean;
+  endLabel?: string;
+  endHint?: string;
   clock: TimeClock;
   focus: TimeFocus;
 }) {
@@ -69,10 +74,13 @@ function TimeFields({
         fallback={() => end ?? ""}
       />
       <TimeField
-        label="Until"
+        label={endLabel}
         required={!endOptional}
         clock={clock}
-        hint={endOptional ? "Leave empty while still running" : "Before 04:00 is the next morning"}
+        hint={
+          endHint ??
+          (endOptional ? "Leave empty while still running" : "Before 04:00 is the next morning")
+        }
         value={end ?? ""}
         onChange={onEnd}
         focusOnOpen={focus === "end"}
@@ -115,6 +123,7 @@ export function SegmentDialog({
   clock,
   focus = "start",
   onClose,
+  onFinishBreak,
 }: {
   open: boolean;
   day: WorkDayDto;
@@ -125,9 +134,12 @@ export function SegmentDialog({
   /** The time to put the cursor in (the timesheet's In and Out cells). */
   focus?: TimeFocus;
   onClose: () => void;
+  /** Opens a break that never ended: no work can be entered after it. */
+  onFinishBreak: (absence: AbsenceDto) => void;
 }) {
   const [start, setStart] = useState<string | null>("");
   const [end, setEnd] = useState<string | null>("");
+  const openBreak = day.absences.find((a) => a.end === null);
   const { busy, error, setError, submit, reset, warning } = useDaySubmit(day.date, onClose);
 
   useEffect(() => {
@@ -199,6 +211,22 @@ export function SegmentDialog({
           clock={clock}
           focus={focus}
         />
+        {openBreak ? (
+          <wa-callout variant="neutral" appearance="filled-outlined" size="s">
+            <wa-icon slot="icon" name="circle-info"></wa-icon>
+            <div className="wa-stack wa-gap-s">
+              <span>
+                You went on a break at {formatClock(openBreak.start, day.timeZone, clock)} and never
+                clocked back in. To add work after it, say when you came back.
+              </span>
+              <div>
+                <wa-button size="s" variant="neutral" onClick={() => onFinishBreak(openBreak)}>
+                  Finish the break
+                </wa-button>
+              </div>
+            </div>
+          </wa-callout>
+        ) : null}
         {segment && !segment.edited ? (
           <p className="wa-caption-m sg-quiet">
             The punched times are kept as the original, and the row is marked edited.
@@ -238,6 +266,7 @@ export function AbsenceDialog({
 }) {
   const [start, setStart] = useState<string | null>("");
   const [end, setEnd] = useState<string | null>("");
+  const [workedUntil, setWorkedUntil] = useState<string | null>("");
   const [tagId, setTagId] = useState<string>(UNTAGGED_VALUE);
   const [note, setNote] = useState("");
   const { busy, error, setError, submit, reset, warning } = useDaySubmit(day.date, onClose);
@@ -246,6 +275,7 @@ export function AbsenceDialog({
     if (!open) return;
     setStart(timeOf(absence?.start ?? null, day.timeZone));
     setEnd(timeOf(absence?.end ?? null, day.timeZone));
+    setWorkedUntil("");
     setTagId(absence?.tagId ?? UNTAGGED_VALUE);
     setNote(absence?.note ?? "");
     reset();
@@ -258,11 +288,21 @@ export function AbsenceDialog({
     const t = readTimes(day, rolloverHour, start, end);
     if (t.error || t.start === null) return setError(t.error);
     if (t.end === null && !isOpen) return setError("Enter an end time.");
+    if (isOpen && workedUntil === null) {
+      return setError("When you left isn't a time: try 17:45 or 1745.");
+    }
+    const left =
+      isOpen && workedUntil ? instantFor(day.date, workedUntil, day.timeZone, rolloverHour) : null;
+    if (left !== null && t.end === null) return setError("Enter when you came back too.");
+    if (left !== null && t.end !== null && left <= t.end) {
+      return setError("You left before you came back. Check the two times.");
+    }
     const tag = tagId === UNTAGGED_VALUE ? null : tagId;
     if (absence) {
       const body: Record<string, unknown> = { tagId: tag, note };
       if (t.start !== absence.start) body.start = t.start;
       if (t.end !== null && t.end !== absence.end) body.end = t.end;
+      if (left !== null) body.workedUntil = left;
       submit({ method: "PATCH", path: `/absences/${absence.id}`, body });
     } else {
       submit({
@@ -315,9 +355,20 @@ export function AbsenceDialog({
           onStart={setStart}
           onEnd={setEnd}
           endOptional={isOpen}
+          {...(isOpen ? { endLabel: "Back at", endHint: "Leave empty if still away" } : {})}
           clock={clock}
           focus={focus}
         />
+        {isOpen ? (
+          <TimeField
+            label="Then worked until"
+            clock={clock}
+            hint="When you left for the day. Leave empty if you didn't work after the break"
+            value={workedUntil ?? ""}
+            onChange={setWorkedUntil}
+            fallback={() => end || start || ""}
+          />
+        ) : null}
         <wa-select
           label="Tag"
           value={tagId}
@@ -339,6 +390,11 @@ export function AbsenceDialog({
           value={note}
           onInput={(e) => setNote(inputValue(e))}
         ></wa-input>
+        {absence ? (
+          <p className="wa-caption-m sg-quiet">
+            Work right before or after the break moves with it.
+          </p>
+        ) : null}
         {!absence ? (
           <p className="wa-caption-m sg-quiet">
             Tagged Lunch, it uses the day's lunch allowance if it hasn't been used.

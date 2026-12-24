@@ -9,6 +9,9 @@
  * - overlaps, end-before-start and future times are refused (checkInterval);
  *   a stretch belongs to the work day its start falls in and ends by the
  *   day's rollover;
+ * - work that touches a break moves with it when the break's times change,
+ *   and a break never clocked back in from can be finished in one write
+ *   (`workedUntil`);
  * - hand-added rows are `source: "manual"`; edited times set `edited` and
  *   keep the first original values; tag and note changes are not edits of
  *   the record;
@@ -29,6 +32,7 @@ import {
   checkInterval,
   type DayOverride,
   defaultOverride,
+  findOverlap,
   INTERVAL_PROBLEM_MESSAGES,
   type Instant,
   payPeriodContaining,
@@ -113,13 +117,21 @@ function assertInterval(
   candidate: TimeInterval,
   user: UserContext,
   now: Instant,
+  others: readonly TimeInterval[] = intervalsOf(record),
 ): void {
   const window = workDayWindow(record.date, record.day.timeZone, user.ctx.rolloverHour);
   if (candidate.start < window.start || candidate.start >= window.end) {
     throw badRequest("That start time isn't on this day.", { start: "Not on this day" });
   }
-  const problem = checkInterval(candidate, intervalsOf(record), now);
+  const problem = checkInterval(candidate, others, now);
   if (problem) {
+    // An open break runs until now, so it blocks everything after it.
+    const blocker = problem === "overlap" ? findOverlap(candidate, others, now) : null;
+    if (blocker?.end === null && record.absences.some((a) => a.id === blocker.id)) {
+      throw badRequest("That runs into time away that was never ended. Give it an end first.", {
+        start: problem,
+      });
+    }
     const field = problem === "overlap" ? "start" : "end";
     throw badRequest(INTERVAL_PROBLEM_MESSAGES[problem], { [field]: problem });
   }
@@ -340,9 +352,47 @@ export const dayRoutes = new Hono<AppEnv>()
     const start = body.start ?? row.startAt;
     const end = body.end ?? row.endAt;
     const timesChanged = start !== row.startAt || end !== row.endAt;
-    if (timesChanged) assertInterval(record, { id, start, end }, user, now);
+    // Work that touches the break moves with it, so changing a lunch is one
+    // edit rather than three that each collide with the next.
+    const moved = timesChanged
+      ? record.segments.flatMap((s) => {
+          const next = {
+            row: s,
+            start: row.endAt !== null && s.startAt === row.endAt && end !== null ? end : s.startAt,
+            end: s.endAt === row.startAt ? start : s.endAt,
+          };
+          return next.start === s.startAt && next.end === s.endAt ? [] : [next];
+        })
+      : [];
+    const added =
+      body.workedUntil !== undefined && end !== null
+        ? { id: newId(), start: end, end: body.workedUntil }
+        : null;
+    if (added && row.endAt !== null) {
+      throw badRequest("That time away already has an end. Add the work after it instead.");
+    }
+    if (timesChanged) {
+      const changed: TimeInterval[] = [
+        { id, start, end },
+        ...moved.map((m) => ({ id: m.row.id, start: m.start, end: m.end })),
+        ...(added ? [added] : []),
+      ];
+      const after = [
+        ...intervalsOf(record).filter((i) => !changed.some((x) => x.id === i.id)),
+        ...changed,
+      ];
+      // The break itself first: its own problems explain the rest.
+      assertInterval(record, { id, start, end }, user, now, []);
+      if (moved.some((m) => m.end !== null && m.end <= m.start)) {
+        throw badRequest(
+          "That would cover all of the work next to it. Change or delete that work first.",
+          { start: "overlap" },
+        );
+      }
+      for (const interval of changed) assertInterval(record, interval, user, now, after);
+    }
     const note = emptyToNull(body.note);
-    await c.var.db
+    const updateAbsence = c.var.db
       .update(absences)
       .set({
         ...(body.tagId !== undefined ? { tagId: body.tagId } : {}),
@@ -359,6 +409,40 @@ export const dayRoutes = new Hono<AppEnv>()
         updatedAt: now,
       })
       .where(and(eq(absences.id, id), eq(absences.userId, c.var.user.id)));
+    const moveWork = moved.map((m) =>
+      c.var.db
+        .update(segments)
+        .set({
+          startAt: m.start,
+          endAt: m.end,
+          source: m.row.source === "manual" ? "manual" : "edit",
+          edited: true,
+          ...originals(m.row),
+          updatedAt: now,
+        })
+        .where(and(eq(segments.id, m.row.id), eq(segments.userId, c.var.user.id))),
+    );
+    const addWork = added
+      ? [
+          c.var.db.insert(segments).values({
+            id: added.id,
+            userId: c.var.user.id,
+            workDayId: row.workDayId,
+            startAt: added.start,
+            endAt: added.end,
+            startZone: record.day.timeZone,
+            endZone: record.day.timeZone,
+            source: "manual",
+            edited: true,
+            originalStartAt: null,
+            originalEndAt: null,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        ]
+      : [];
+    // One transaction: the break and the work around it change together.
+    await c.var.db.batch([updateAbsence, ...moveWork, ...addWork]);
     return respondDay(c, user, date);
   })
 
