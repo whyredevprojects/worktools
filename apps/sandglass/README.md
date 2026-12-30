@@ -60,6 +60,15 @@ break; work touching a break moves with it when its times change. When the day
 stops at a break never clocked back in from, Out opens that break instead and
 asks when you came back and when you left (`workedUntil`), in one save.
 
+The home page, the timesheet and the day view edit a day through the same
+dialogs (`features/timesheet/DayEditors.tsx`). What you enter replaces whatever
+it overlaps: the rest of the day is shortened, split or removed around it
+(`shared/domain/edit.ts`), and the dialog lists those changes before you save.
+Deleting a break counts its time as work when work touches it on both sides, or
+goes on working if the break is still running. On a day in progress, time away
+can start in the past and still be running, and a running break can be ended in
+the past.
+
 A forgotten clock-out is never closed silently: the day needs review
 (`/now` lists it, with one-tap answers). If the user clocks in on a later day
 first, the open segment is closed at the moment the countdown hit zero and

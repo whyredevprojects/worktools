@@ -2,9 +2,11 @@
  * The day view's edit dialogs: a stretch of work, time away, and the day
  * type (holiday, PTO, sick, custom target). Times are typed as wall-clock
  * times on the work day in the day's own zone (see shared/export/edit-time),
- * typed freely in a TimeField ("930", "5:15p"). The server
- * refuses overlaps, future times and ends before starts; its message is
- * shown in the dialog.
+ * typed freely in a TimeField ("930", "5:15p"). What is saved replaces
+ * whatever it overlaps; the dialog says what that changes first (EditPreview).
+ * The server refuses future times and ends before starts; its message is
+ * shown in the dialog. The home page, the timesheet and the day view all use
+ * these.
  */
 
 import type WaSelect from "@awesome.me/webawesome/dist/components/select/select.js";
@@ -18,12 +20,15 @@ import {
   OVERRIDE_LABELS,
   OVERRIDE_TYPES,
   type OverrideType,
+  planEdit,
+  planRemoval,
 } from "../../../shared/domain";
 import { instantFor, timeOf } from "../../../shared/export/edit-time";
 import { hoursInputValue, parseHoursInput } from "../../../shared/export/labels";
 import type { TimeClock } from "../../../shared/time-entry";
 import { TimeField } from "../../components/TimeField";
 import { Dialog, Segmented } from "../../components/ui";
+import { EditPreview, stretchesOf } from "./EditPreview";
 import { useDaySubmit } from "./useDaySubmit";
 
 const inputValue = (e: Event) => (e.target as HTMLInputElement).value;
@@ -102,9 +107,17 @@ function readTimes(
   rolloverHour: number,
   start: string | null,
   end: string | null,
+  row: { start: number; end: number | null } | null,
 ): Times {
-  const s = start ? instantFor(day.date, start, day.timeZone, rolloverHour) : null;
-  const e = end ? instantFor(day.date, end, day.timeZone, rolloverHour) : null;
+  // Fields show minutes, punches have seconds: a time left as it was shown is
+  // the punched one, not a change to the start of its minute.
+  const read = (text: string | null, was: number | null) => {
+    if (!text) return null;
+    if (was !== null && text === timeOf(was, day.timeZone)) return was;
+    return instantFor(day.date, text, day.timeZone, rolloverHour);
+  };
+  const s = read(start, row?.start ?? null);
+  const e = read(end, row?.end ?? null);
   if (start === null)
     return { start: null, end: null, error: "The start isn't a time: try 9:30 or 0930." };
   if (s === null) return { start: null, end: null, error: "Enter a start time." };
@@ -119,6 +132,7 @@ export function SegmentDialog({
   open,
   day,
   segment,
+  tags,
   rolloverHour,
   clock,
   focus = "start",
@@ -129,12 +143,13 @@ export function SegmentDialog({
   day: WorkDayDto;
   /** Null to add one. */
   segment: SegmentDto | null;
+  tags: readonly TagDto[];
   rolloverHour: number;
   clock: TimeClock;
   /** The time to put the cursor in (the timesheet's In and Out cells). */
   focus?: TimeFocus;
   onClose: () => void;
-  /** Opens a break that never ended: no work can be entered after it. */
+  /** Opens a break that never ended, to say when it did. */
   onFinishBreak: (absence: AbsenceDto) => void;
 }) {
   const [start, setStart] = useState<string | null>("");
@@ -151,8 +166,21 @@ export function SegmentDialog({
 
   const isOpen = segment !== null && segment.end === null;
 
+  const typed = readTimes(day, rolloverHour, start, end, segment);
+  const changed = segment
+    ? typed.start !== segment.start || typed.end !== segment.end
+    : typed.end !== null;
+  const plan =
+    open && changed && typed.start !== null && (typed.end === null || typed.end > typed.start)
+      ? planEdit(
+          stretchesOf(day),
+          { id: segment?.id ?? "", kind: "work", start: typed.start, end: typed.end },
+          { rolledOver: Date.now() >= day.window.end },
+        )
+      : null;
+
   function save() {
-    const t = readTimes(day, rolloverHour, start, end);
+    const t = typed;
     if (t.error || t.start === null) return setError(t.error);
     if (t.end === null && !isOpen) return setError("Enter an end time.");
     if (segment) {
@@ -211,13 +239,14 @@ export function SegmentDialog({
           clock={clock}
           focus={focus}
         />
+        <EditPreview day={day} plan={plan} tags={tags} clock={clock} />
         {openBreak ? (
           <wa-callout variant="neutral" appearance="filled-outlined" size="s">
             <wa-icon slot="icon" name="circle-info"></wa-icon>
             <div className="wa-stack wa-gap-s">
               <span>
-                You went on a break at {formatClock(openBreak.start, day.timeZone, clock)} and never
-                clocked back in. To add work after it, say when you came back.
+                You went on a break at {formatClock(openBreak.start, day.timeZone, clock)} and
+                haven't clocked back in. If you're back, say since when.
               </span>
               <div>
                 <wa-button size="s" variant="neutral" onClick={() => onFinishBreak(openBreak)}>
@@ -253,6 +282,7 @@ export function AbsenceDialog({
   rolloverHour,
   clock,
   focus = "start",
+  initialTagId = null,
   onClose,
 }: {
   open: boolean;
@@ -262,6 +292,8 @@ export function AbsenceDialog({
   rolloverHour: number;
   clock: TimeClock;
   focus?: TimeFocus;
+  /** The tag a new one starts with. */
+  initialTagId?: string | null;
   onClose: () => void;
 }) {
   const [start, setStart] = useState<string | null>("");
@@ -276,18 +308,39 @@ export function AbsenceDialog({
     setStart(timeOf(absence?.start ?? null, day.timeZone));
     setEnd(timeOf(absence?.end ?? null, day.timeZone));
     setWorkedUntil("");
-    setTagId(absence?.tagId ?? UNTAGGED_VALUE);
+    setTagId((absence ? absence.tagId : initialTagId) ?? UNTAGGED_VALUE);
     setNote(absence?.note ?? "");
     reset();
-  }, [open, absence, day.timeZone, reset]);
+  }, [open, absence, initialTagId, day.timeZone, reset]);
 
   const isOpen = absence !== null && absence.end === null;
+  const rolledOver = Date.now() >= day.window.end;
+  // New time away may still be going on, if you were working (or away) until now.
+  const running = !rolledOver && [...day.segments, ...day.absences].some((s) => s.end === null);
+  const canStayAway = isOpen || (absence === null && running);
   const choices = tags.filter((t) => !t.archived || t.id === absence?.tagId);
 
+  const typed = readTimes(day, rolloverHour, start, end, absence);
+  const context = { rolledOver };
+  const changed = absence
+    ? typed.start !== absence.start || typed.end !== absence.end
+    : typed.end !== null || canStayAway;
+  const plan =
+    open && changed && typed.start !== null && (typed.end === null || typed.end > typed.start)
+      ? planEdit(
+          stretchesOf(day),
+          { id: absence?.id ?? "", kind: "away", start: typed.start, end: typed.end },
+          context,
+        )
+      : null;
+  // Deleting a break that touches work counts its time as work.
+  const removal = absence ? planRemoval(stretchesOf(day), absence.id, context) : null;
+  const becomesWork = removal !== null && removal.updated.length > 0;
+
   function save() {
-    const t = readTimes(day, rolloverHour, start, end);
+    const t = typed;
     if (t.error || t.start === null) return setError(t.error);
-    if (t.end === null && !isOpen) return setError("Enter an end time.");
+    if (t.end === null && !canStayAway) return setError("Enter an end time.");
     if (isOpen && workedUntil === null) {
       return setError("When you left isn't a time: try 17:45 or 1745.");
     }
@@ -303,6 +356,7 @@ export function AbsenceDialog({
       if (t.start !== absence.start) body.start = t.start;
       if (t.end !== null && t.end !== absence.end) body.end = t.end;
       if (left !== null) body.workedUntil = left;
+      else if (isOpen && t.end !== null && !rolledOver) body.backToWork = true;
       submit({ method: "PATCH", path: `/absences/${absence.id}`, body });
     } else {
       submit({
@@ -354,16 +408,21 @@ export function AbsenceDialog({
           end={end}
           onStart={setStart}
           onEnd={setEnd}
-          endOptional={isOpen}
-          {...(isOpen ? { endLabel: "Back at", endHint: "Leave empty if still away" } : {})}
+          endOptional={canStayAway}
+          {...(canStayAway ? { endLabel: "Back at", endHint: "Leave empty if still away" } : {})}
           clock={clock}
           focus={focus}
         />
+        <EditPreview day={day} plan={plan} tags={tags} clock={clock} />
         {isOpen ? (
           <TimeField
             label="Then worked until"
             clock={clock}
-            hint="When you left for the day. Leave empty if you didn't work after the break"
+            hint={
+              rolledOver
+                ? "When you left for the day. Leave empty if you didn't work after the break"
+                : "When you left for the day. Leave empty if you're still working"
+            }
             value={workedUntil ?? ""}
             onChange={setWorkedUntil}
             fallback={() => end || start || ""}
@@ -393,6 +452,7 @@ export function AbsenceDialog({
         {absence ? (
           <p className="wa-caption-m sg-quiet">
             Work right before or after the break moves with it.
+            {becomesWork ? " Delete it and its time counts as work." : ""}
           </p>
         ) : null}
         {!absence ? (

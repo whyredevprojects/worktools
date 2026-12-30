@@ -1,6 +1,7 @@
 import type { WorkDayDto } from "../src/shared/api/common";
 import type { NowDto } from "../src/shared/api/now";
-import { api, createUser, everyDayFrom, expect, hourNow, test } from "./helpers";
+import { formatClock } from "../src/shared/domain";
+import { api, createUser, everyDayFrom, expect, hourNow, TIME_ZONE, test } from "./helpers";
 
 /**
  * Nine hours every day from this hour, so the tests read the same on any
@@ -128,5 +129,67 @@ test.describe("now", () => {
     );
     await expect(page.locator("wa-drawer[open]")).toHaveCount(0);
     await expect.poll(async () => (await today(page)).closedAt).not.toBeNull();
+  });
+
+  test("a lunch that started earlier, back earlier, and the schedule edited in place", async ({
+    page,
+  }) => {
+    test.skip((hourNow() - 4 + 24) % 24 < 4, "too early in the work day");
+    await createUser(page, { settings: EVERY_DAY });
+    const minute = Math.floor(Date.now() / 60_000) * 60_000;
+    const ago = (minutes: number) => minute - minutes * 60_000;
+    const clock = (at: number) => formatClock(at, TIME_ZONE, "24");
+    const spans = async () => {
+      const day = await today(page);
+      return [day.segments, day.absences].map((rows) => rows.map((r) => [r.start, r.end]));
+    };
+    await api(page.request, "POST", "/punch", {
+      clientId: crypto.randomUUID(),
+      action: "clock_in",
+      at: ago(180),
+      backdated: true,
+    });
+    await page.goto("/now");
+    const hero = page.getByRole("region", { name: "Today's hours" });
+    const dialog = (name: string) =>
+      page.locator("wa-dialog[open]").filter({ has: page.getByRole("heading", { name }) });
+
+    // Lunch since an hour ago, and still away.
+    await page.getByRole("button", { name: /started earlier/ }).click();
+    const add = dialog("Add time away");
+    await expect(add.getByLabel("From")).toBeFocused();
+    await add.getByLabel("From").fill(clock(ago(60)));
+    await expect(add.getByTestId("edit-preview")).toContainText(
+      `becomes ${clock(ago(180))}–${clock(ago(60))}`,
+    );
+    await add.getByRole("button", { name: "Save" }).click();
+    await expect(add).toHaveCount(0);
+    await expect(hero).not.toHaveAttribute("data-state", "working");
+    expect(await spans()).toEqual([[[ago(180), ago(60)]], [[ago(60), null]]]);
+
+    // Back half an hour ago: working since then.
+    await page.getByRole("button", { name: "Came back earlier" }).click();
+    const edit = dialog("Edit time away");
+    await expect(edit.getByLabel("Back at")).toBeFocused();
+    await edit.getByLabel("Back at").fill(clock(ago(30)));
+    await edit.getByRole("button", { name: "Save" }).click();
+    await expect(edit).toHaveCount(0);
+    await expect(hero).toHaveAttribute("data-state", "working");
+    expect(await spans()).toEqual([
+      [
+        [ago(180), ago(60)],
+        [ago(30), null],
+      ],
+      [[ago(60), ago(30)]],
+    ]);
+
+    // The start of the day, from the list.
+    const schedule = page.getByRole("region", { name: "Today's schedule" });
+    await schedule.getByRole("button", { name: new RegExp(`Work ${clock(ago(180))}`) }).click();
+    const work = dialog("Edit work");
+    await work.getByLabel("From").fill(clock(ago(170)));
+    await work.getByRole("button", { name: "Save" }).click();
+    await expect(work).toHaveCount(0);
+    expect((await spans())[0]?.[0]).toEqual([ago(170), ago(60)]);
   });
 });

@@ -6,12 +6,17 @@
  *
  * Mounted at /api/days in app.ts. Every write answers with the day's fresh
  * WorkDayDto. Rules (concept §2 "Edits and corrections"):
- * - overlaps, end-before-start and future times are refused (checkInterval);
- *   a stretch belongs to the work day its start falls in and ends by the
- *   day's rollover;
+ * - end-before-start and future times are refused; a stretch belongs to the
+ *   work day its start falls in and ends by the day's rollover;
+ * - a new or changed stretch replaces what it overlaps: the rest of the day is
+ *   shortened, split or removed around it, in the same transaction
+ *   (shared/domain/edit.ts, which the edit dialogs preview);
  * - work that touches a break moves with it when the break's times change,
- *   and a break never clocked back in from can be finished in one write
- *   (`workedUntil`);
+ *   and joins up when the break is deleted;
+ * - a break never clocked back in from can be finished in one write, with the
+ *   work after it (`workedUntil`) or still working (`backToWork`);
+ * - time away may be added without an end while the day is running: you are
+ *   still away;
  * - hand-added rows are `source: "manual"`; edited times set `edited` and
  *   keep the first original values; tag and note changes are not edits of
  *   the record;
@@ -19,9 +24,10 @@
  *   unless the request says `?confirmSubmitted=1`.
  */
 
-import { badRequest, HttpError } from "@workspace/accounts/app";
+import { badRequest, conflict, HttpError } from "@workspace/accounts/app";
 import { diffDays, type LocalDate } from "@workspace/dates";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { WorkDayDto } from "../../shared/api";
@@ -29,17 +35,20 @@ import { CONFIRM_SUBMITTED_PARAM, PERIOD_SUBMITTED } from "../../shared/api/time
 import {
   type AbsenceKind,
   availableAllowance,
-  checkInterval,
   type DayOverride,
   defaultOverride,
+  type EditPlan,
   findOverlap,
   INTERVAL_PROBLEM_MESSAGES,
   type Instant,
+  intervalProblem,
   payPeriodContaining,
+  planEdit,
+  planRemoval,
+  type Stretch,
   scheduledTargetMinutes,
   type TimeInterval,
   workDateOf,
-  workDayWindow,
 } from "../../shared/domain";
 import { entityId, localDate } from "../../shared/schemas/common";
 import {
@@ -57,9 +66,18 @@ import {
   loadDays,
   MAX_RANGE_DAYS,
   toWorkDayDto,
+  windowOf,
 } from "../days";
-import { absences, dayOverrides, payPeriodSubmissions, segments, tags } from "../db/schema";
+import {
+  absences,
+  dayOverrides,
+  payPeriodSubmissions,
+  segments,
+  tags,
+  workDays,
+} from "../db/schema";
 import type { AppEnv } from "../env";
+import { isUniqueViolation } from "../lib/db-errors";
 import { newId } from "../lib/ids";
 import { parseBody, parseValue } from "../lib/validation";
 import { requireUser } from "../middleware";
@@ -99,43 +117,44 @@ async function guardSubmitted(c: Ctx, user: UserContext, date: LocalDate): Promi
   }
 }
 
-/** Every segment and absence of the day, as intervals. */
-function intervalsOf(record: DayRecord): TimeInterval[] {
+/** Every segment and absence of the day, as the domain's edit plans take them. */
+function stretchesOf(record: DayRecord): Stretch[] {
   return [
-    ...record.segments.map((s) => ({ id: s.id, start: s.startAt, end: s.endAt })),
-    ...record.absences.map((a) => ({ id: a.id, start: a.startAt, end: a.endAt })),
+    ...record.segments.map((s) => ({
+      id: s.id,
+      kind: "work" as const,
+      start: s.startAt,
+      end: s.endAt,
+    })),
+    ...record.absences.map((a) => ({
+      id: a.id,
+      kind: "away" as const,
+      start: a.startAt,
+      end: a.endAt,
+    })),
   ];
 }
 
+const isRolledOver = (record: DayRecord, user: UserContext, now: Instant) =>
+  now >= windowOf(record, user.ctx).end;
+
 /**
- * Throws a 400 when `candidate` can't be part of `record`'s day: outside
- * the day's window, in the future, ending before it starts, or overlapping
- * another stretch.
+ * Throws a 400 when these times can't be part of `record`'s day: outside the
+ * day's window, in the future, or ending before they start.
  */
-function assertInterval(
+function assertTimes(
   record: DayRecord,
-  candidate: TimeInterval,
+  times: Pick<TimeInterval, "start" | "end">,
   user: UserContext,
   now: Instant,
-  others: readonly TimeInterval[] = intervalsOf(record),
 ): void {
-  const window = workDayWindow(record.date, record.day.timeZone, user.ctx.rolloverHour);
-  if (candidate.start < window.start || candidate.start >= window.end) {
+  const window = windowOf(record, user.ctx);
+  if (times.start < window.start || times.start >= window.end) {
     throw badRequest("That start time isn't on this day.", { start: "Not on this day" });
   }
-  const problem = checkInterval(candidate, others, now);
-  if (problem) {
-    // An open break runs until now, so it blocks everything after it.
-    const blocker = problem === "overlap" ? findOverlap(candidate, others, now) : null;
-    if (blocker?.end === null && record.absences.some((a) => a.id === blocker.id)) {
-      throw badRequest("That runs into time away that was never ended. Give it an end first.", {
-        start: problem,
-      });
-    }
-    const field = problem === "overlap" ? "start" : "end";
-    throw badRequest(INTERVAL_PROBLEM_MESSAGES[problem], { [field]: problem });
-  }
-  if (candidate.end !== null && candidate.end > window.end) {
+  const problem = intervalProblem(times, now);
+  if (problem) throw badRequest(INTERVAL_PROBLEM_MESSAGES[problem], { end: problem });
+  if (times.end !== null && times.end > window.end) {
     throw badRequest("A stretch has to end before the day rolls over.", {
       end: "After the rollover",
     });
@@ -174,6 +193,167 @@ function originals(row: {
     originalStartAt: row.originalStartAt ?? row.startAt,
     originalEndAt: row.originalEndAt ?? row.endAt,
   };
+}
+
+type Op = BatchItem<"sqlite">;
+
+/** Runs the writes as one transaction: an edit and the stretches around it change together. */
+async function runEdit(c: Ctx, ops: Op[]): Promise<void> {
+  const [first, ...rest] = ops;
+  if (!first) return;
+  try {
+    await c.var.db.batch([first, ...rest]);
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    throw conflict("Something else is still running. Reload and try again.");
+  }
+}
+
+/**
+ * The writes that carry out a plan. Deletes come first, then changes, then new
+ * rows, so the one open segment (and absence) a user may have is closed
+ * before another opens.
+ */
+function planOps(c: Ctx, record: DayRecord, plan: EditPlan, now: Instant): Op[] {
+  const db = c.var.db;
+  const userId = c.var.user.id;
+  const deletes: Op[] = [];
+  const updates: Op[] = [];
+  const inserts: Op[] = [];
+  const zone = record.day.timeZone;
+  const sourceOf = (row: { source: string }) => (row.source === "manual" ? "manual" : "edit");
+
+  for (const { id } of plan.removed) {
+    const table = record.segments.some((s) => s.id === id) ? segments : absences;
+    deletes.push(db.delete(table).where(and(eq(table.id, id), eq(table.userId, userId))));
+  }
+  for (const { id, start, end } of plan.updated) {
+    const seg = record.segments.find((s) => s.id === id);
+    const abs = record.absences.find((a) => a.id === id);
+    if (seg) {
+      updates.push(
+        db
+          .update(segments)
+          .set({
+            startAt: start,
+            endAt: end,
+            endZone: end === null ? null : (seg.endZone ?? zone),
+            source: sourceOf(seg),
+            edited: true,
+            // An automatic end still wants confirming unless this edit replaced it.
+            needsReview: seg.needsReview && end === seg.endAt,
+            ...originals(seg),
+            updatedAt: now,
+          })
+          .where(and(eq(segments.id, id), eq(segments.userId, userId))),
+      );
+    } else if (abs) {
+      updates.push(
+        db
+          .update(absences)
+          .set({
+            startAt: start,
+            endAt: end,
+            source: sourceOf(abs),
+            edited: true,
+            ...originals(abs),
+            updatedAt: now,
+          })
+          .where(and(eq(absences.id, id), eq(absences.userId, userId))),
+      );
+    }
+  }
+  for (const { from, start, end } of plan.added) {
+    const seg = record.segments.find((s) => s.id === from);
+    const abs = record.absences.find((a) => a.id === from);
+    if (seg) {
+      inserts.push(
+        db.insert(segments).values({
+          ...seg,
+          id: newId(),
+          startAt: start,
+          endAt: end,
+          startZone: zone,
+          source: sourceOf(seg),
+          edited: true,
+          ...originals(seg),
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+    } else if (abs) {
+      inserts.push(
+        db.insert(absences).values({
+          ...abs,
+          id: newId(),
+          startAt: start,
+          endAt: end,
+          // One use of an allowance is one continuous absence: the first part keeps it.
+          allowanceId: null,
+          source: sourceOf(abs),
+          edited: true,
+          ...originals(abs),
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+    }
+  }
+  return [...deletes, ...updates, ...inserts];
+}
+
+/** A stretch of work entered by hand. */
+function insertWork(
+  c: Ctx,
+  workDayId: string,
+  zone: string,
+  start: Instant,
+  end: Instant | null,
+  now: Instant,
+): Op {
+  return c.var.db.insert(segments).values({
+    id: newId(),
+    userId: c.var.user.id,
+    workDayId,
+    startAt: start,
+    endAt: end,
+    startZone: zone,
+    endZone: end === null ? null : zone,
+    source: "manual",
+    edited: true,
+    originalStartAt: null,
+    originalEndAt: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+/**
+ * Frees the one open absence a user may have when it was left on an earlier
+ * day: that day ended at the step-out and its tag explains the shortfall, as
+ * the next Lunch or Step out would record it (routes/now.ts).
+ */
+async function dropStaleAbsence(c: Ctx, date: LocalDate, now: Instant): Promise<Op[]> {
+  const db = c.var.db;
+  const userId = c.var.user.id;
+  const open = await db
+    .select({ abs: absences, day: workDays })
+    .from(absences)
+    .innerJoin(workDays, eq(absences.workDayId, workDays.id))
+    .where(and(eq(absences.userId, userId), isNull(absences.endAt), ne(workDays.date, date)))
+    .get();
+  if (!open) return [];
+  return [
+    db.delete(absences).where(and(eq(absences.id, open.abs.id), eq(absences.userId, userId))),
+    db
+      .update(workDays)
+      .set({
+        shortfallTagId: open.day.shortfallTagId ?? open.abs.tagId,
+        shortfallNote: open.day.shortfallNote ?? open.abs.note,
+        updatedAt: now,
+      })
+      .where(and(eq(workDays.id, open.day.id), eq(workDays.userId, userId))),
+  ];
 }
 
 const emptyToNull = (s: string | null | undefined) =>
@@ -224,25 +404,19 @@ export const dayRoutes = new Hono<AppEnv>()
     await guardSubmitted(c, user, date);
     const now = Date.now();
     const record = await loadDay(c.var.db, user.ctx, date);
-    assertInterval(record, { id: "", start: body.start, end: body.end }, user, now);
+    assertTimes(record, body, user, now);
+    const plan = planEdit(
+      stretchesOf(record),
+      { id: "", kind: "work", start: body.start, end: body.end },
+      { rolledOver: isRolledOver(record, user, now) },
+    );
     const day = await ensureWorkDay(c.var.db, user.ctx, date, user.ctx.timeZone, {
       manual: true,
     });
-    await c.var.db.insert(segments).values({
-      id: newId(),
-      userId: c.var.user.id,
-      workDayId: day.id,
-      startAt: body.start,
-      endAt: body.end,
-      startZone: day.timeZone,
-      endZone: day.timeZone,
-      source: "manual",
-      edited: true,
-      originalStartAt: null,
-      originalEndAt: null,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await runEdit(c, [
+      ...planOps(c, record, plan, now),
+      insertWork(c, day.id, day.timeZone, body.start, body.end, now),
+    ]);
     return respondDay(c, user, date);
   })
 
@@ -268,20 +442,27 @@ export const dayRoutes = new Hono<AppEnv>()
       }
       return respondDay(c, user, date);
     }
-    assertInterval(record, { id, start, end }, user, now);
-    await c.var.db
-      .update(segments)
-      .set({
-        startAt: start,
-        endAt: end,
-        endZone: end === null ? null : (row.endZone ?? record.day.timeZone),
-        source: row.source === "manual" ? "manual" : "edit",
-        edited: true,
-        needsReview: false,
-        ...originals(row),
-        updatedAt: now,
-      })
-      .where(and(eq(segments.id, id), eq(segments.userId, c.var.user.id)));
+    assertTimes(record, { start, end }, user, now);
+    const claim: Stretch = { id, kind: "work", start, end };
+    const plan = planEdit(stretchesOf(record), claim, {
+      rolledOver: isRolledOver(record, user, now),
+    });
+    await runEdit(c, [
+      ...planOps(c, record, plan, now),
+      c.var.db
+        .update(segments)
+        .set({
+          startAt: start,
+          endAt: end,
+          endZone: end === null ? null : (row.endZone ?? record.day.timeZone),
+          source: row.source === "manual" ? "manual" : "edit",
+          edited: true,
+          needsReview: false,
+          ...originals(row),
+          updatedAt: now,
+        })
+        .where(and(eq(segments.id, id), eq(segments.userId, c.var.user.id))),
+    ]);
     return respondDay(c, user, date);
   })
 
@@ -308,33 +489,48 @@ export const dayRoutes = new Hono<AppEnv>()
     await assertOwnTag(c, body.tagId);
     const now = Date.now();
     const record = await loadDay(c.var.db, user.ctx, date);
-    assertInterval(record, { id: "", start: body.start, end: body.end }, user, now);
+    assertTimes(record, body, user, now);
+    const rolledOver = isRolledOver(record, user, now);
+    const rows = stretchesOf(record);
+    if (body.end === null && (rolledOver || !rows.some((r) => r.end === null))) {
+      throw badRequest("Enter when it ended too: you're not clocked in.", { end: "Required" });
+    }
+    const plan = planEdit(
+      rows,
+      { id: "", kind: "away", start: body.start, end: body.end },
+      { rolledOver },
+    );
     // Tagged with an allowance's tag (Lunch) and a use left: it draws on it,
-    // as if the button had been pressed.
+    // as if the button had been pressed. Time away it replaces frees its use.
+    const kept = record.day.absences.filter((a) => !plan.removed.some((r) => r.id === a.id));
     const tagId = body.tagId ?? null;
     const rule = tagId ? record.day.allowances.find((a) => a.tagId === tagId) : undefined;
-    const allowance = rule ? availableAllowance(record.day, rule.id) : null;
+    const allowance = rule ? availableAllowance({ ...record.day, absences: kept }, rule.id) : null;
     const kind: AbsenceKind = allowance?.rule.builtin === "lunch" ? "lunch" : "away";
     const day = await ensureWorkDay(c.var.db, user.ctx, date, user.ctx.timeZone, {
       manual: true,
     });
-    await c.var.db.insert(absences).values({
-      id: newId(),
-      userId: c.var.user.id,
-      workDayId: day.id,
-      kind,
-      startAt: body.start,
-      endAt: body.end,
-      tagId,
-      note: emptyToNull(body.note) ?? null,
-      allowanceId: allowance?.rule.id ?? null,
-      source: "manual",
-      edited: true,
-      originalStartAt: null,
-      originalEndAt: null,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await runEdit(c, [
+      ...(body.end === null ? await dropStaleAbsence(c, date, now) : []),
+      ...planOps(c, record, plan, now),
+      c.var.db.insert(absences).values({
+        id: newId(),
+        userId: c.var.user.id,
+        workDayId: day.id,
+        kind,
+        startAt: body.start,
+        endAt: body.end,
+        tagId,
+        note: emptyToNull(body.note) ?? null,
+        allowanceId: allowance?.rule.id ?? null,
+        source: "manual",
+        edited: true,
+        originalStartAt: null,
+        originalEndAt: null,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    ]);
     return respondDay(c, user, date);
   })
 
@@ -352,44 +548,28 @@ export const dayRoutes = new Hono<AppEnv>()
     const start = body.start ?? row.startAt;
     const end = body.end ?? row.endAt;
     const timesChanged = start !== row.startAt || end !== row.endAt;
-    // Work that touches the break moves with it, so changing a lunch is one
-    // edit rather than three that each collide with the next.
-    const moved = timesChanged
-      ? record.segments.flatMap((s) => {
-          const next = {
-            row: s,
-            start: row.endAt !== null && s.startAt === row.endAt && end !== null ? end : s.startAt,
-            end: s.endAt === row.startAt ? start : s.endAt,
-          };
-          return next.start === s.startAt && next.end === s.endAt ? [] : [next];
-        })
-      : [];
-    const added =
-      body.workedUntil !== undefined && end !== null
-        ? { id: newId(), start: end, end: body.workedUntil }
-        : null;
-    if (added && row.endAt !== null) {
+    const rolledOver = isRolledOver(record, user, now);
+    const finishes = body.workedUntil !== undefined || body.backToWork === true;
+    if (finishes && row.endAt !== null) {
       throw badRequest("That time away already has an end. Add the work after it instead.");
     }
-    if (timesChanged) {
-      const changed: TimeInterval[] = [
-        { id, start, end },
-        ...moved.map((m) => ({ id: m.row.id, start: m.start, end: m.end })),
-        ...(added ? [added] : []),
-      ];
-      const after = [
-        ...intervalsOf(record).filter((i) => !changed.some((x) => x.id === i.id)),
-        ...changed,
-      ];
-      // The break itself first: its own problems explain the rest.
-      assertInterval(record, { id, start, end }, user, now, []);
-      if (moved.some((m) => m.end !== null && m.end <= m.start)) {
-        throw badRequest(
-          "That would cover all of the work next to it. Change or delete that work first.",
-          { start: "overlap" },
-        );
+    if (body.backToWork && rolledOver) {
+      throw badRequest("That day is over. Say when you left too.", { workedUntil: "Required" });
+    }
+    const claim: Stretch = { id, kind: "away", start, end };
+    if (timesChanged) assertTimes(record, claim, user, now);
+    const plan = timesChanged ? planEdit(stretchesOf(record), claim, { rolledOver }) : null;
+    // The work after a break that is being finished.
+    const after =
+      finishes && end !== null
+        ? { id: "", kind: "work" as const, start: end, end: body.workedUntil ?? null }
+        : null;
+    if (after) {
+      assertTimes(record, after, user, now);
+      const later = stretchesOf(record).filter((r) => r.id !== id);
+      if (findOverlap(after, later, now)) {
+        throw badRequest(INTERVAL_PROBLEM_MESSAGES.overlap, { workedUntil: "overlap" });
       }
-      for (const interval of changed) assertInterval(record, interval, user, now, after);
     }
     const note = emptyToNull(body.note);
     const updateAbsence = c.var.db
@@ -409,40 +589,13 @@ export const dayRoutes = new Hono<AppEnv>()
         updatedAt: now,
       })
       .where(and(eq(absences.id, id), eq(absences.userId, c.var.user.id)));
-    const moveWork = moved.map((m) =>
-      c.var.db
-        .update(segments)
-        .set({
-          startAt: m.start,
-          endAt: m.end,
-          source: m.row.source === "manual" ? "manual" : "edit",
-          edited: true,
-          ...originals(m.row),
-          updatedAt: now,
-        })
-        .where(and(eq(segments.id, m.row.id), eq(segments.userId, c.var.user.id))),
-    );
-    const addWork = added
-      ? [
-          c.var.db.insert(segments).values({
-            id: added.id,
-            userId: c.var.user.id,
-            workDayId: row.workDayId,
-            startAt: added.start,
-            endAt: added.end,
-            startZone: record.day.timeZone,
-            endZone: record.day.timeZone,
-            source: "manual",
-            edited: true,
-            originalStartAt: null,
-            originalEndAt: null,
-            createdAt: now,
-            updatedAt: now,
-          }),
-        ]
-      : [];
-    // One transaction: the break and the work around it change together.
-    await c.var.db.batch([updateAbsence, ...moveWork, ...addWork]);
+    await runEdit(c, [
+      ...(plan ? planOps(c, record, plan, now) : []),
+      updateAbsence,
+      ...(after
+        ? [insertWork(c, row.workDayId, record.day.timeZone, after.start, after.end, now)]
+        : []),
+    ]);
     return respondDay(c, user, date);
   })
 
@@ -453,9 +606,14 @@ export const dayRoutes = new Hono<AppEnv>()
     await guardSubmitted(c, user, date);
     const record = await loadDay(c.var.db, user.ctx, date);
     if (!record.absences.some((a) => a.id === id)) throw notFound("time away");
-    await c.var.db
-      .delete(absences)
-      .where(and(eq(absences.id, id), eq(absences.userId, c.var.user.id)));
+    const now = Date.now();
+    const plan = planRemoval(stretchesOf(record), id, {
+      rolledOver: isRolledOver(record, user, now),
+    });
+    await runEdit(c, [
+      c.var.db.delete(absences).where(and(eq(absences.id, id), eq(absences.userId, c.var.user.id))),
+      ...planOps(c, record, plan, now),
+    ]);
     return respondDay(c, user, date);
   })
 

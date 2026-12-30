@@ -144,6 +144,7 @@ function DayView({ date }: { date: string }) {
             open={editing?.kind === "segment"}
             day={day.data}
             segment={editing?.kind === "segment" ? editing.row : null}
+            tags={tags.data ?? []}
             rolloverHour={settings.rolloverHour}
             clock={settings.display.clockFormat}
             focus={editing?.kind === "segment" && editing.row?.end === null ? "end" : "start"}

@@ -80,7 +80,7 @@ test("sign up → onboarding → a day of punches → Copy hours in decimals", a
   await expect.poll(async () => (await today(page)).segments.length).toBe(1);
 
   /* Lunch, then back. */
-  await page.getByRole("button", { name: "Lunch" }).click();
+  await page.getByRole("button", { name: "Lunch", exact: true }).click();
   await expect(hero).toHaveAttribute("data-state", "lunch");
   await page.getByRole("button", { name: "Back to work" }).click();
   await expect(hero).toHaveAttribute("data-state", "working");

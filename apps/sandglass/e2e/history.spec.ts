@@ -23,16 +23,33 @@ test.describe("history and the day view", () => {
     await add.getByLabel("From").fill("09:00");
     await add.getByLabel("Until").fill("17:45");
     await add.getByRole("button", { name: "Save" }).click();
-    await expect(add).toBeHidden();
+    // Not toBeHidden: a wa-dialog has no box of its own, so that passes while it is still open.
+    await expect(add).toHaveCount(0);
     await expect(page.getByText("added by hand")).toBeVisible();
 
-    // Overlaps are refused with the reason.
-    await page.getByRole("button", { name: "Add work" }).click();
-    await add.getByLabel("From").fill("12:00");
-    await add.getByLabel("Until").fill("13:00");
-    await add.getByRole("button", { name: "Save" }).click();
-    await expect(add.getByText("That overlaps another stretch of the day.")).toBeVisible();
-    await add.getByRole("button", { name: "Cancel" }).click();
+    // Time away inside the work splits it, and the dialog says so first.
+    await page.getByRole("button", { name: "Add time away" }).click();
+    const away = page
+      .locator("wa-dialog[open]")
+      .filter({ has: page.getByRole("heading", { name: "Add time away" }) });
+    await away.getByLabel("From").fill("15:00");
+    await away.getByLabel("Until").fill("15:55");
+    await expect(away.getByTestId("edit-preview")).toHaveText(
+      "Work 09:00–17:45 becomes 09:00–15:00 and 15:55–17:45",
+    );
+    await away.getByRole("button", { name: "Save" }).click();
+    await expect(away).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /09:00 – 15:00/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /15:55 – 17:45/ })).toBeVisible();
+
+    // Deleting it joins the work up again.
+    await page.getByRole("button", { name: /15:00 – 15:55/ }).click();
+    const editAway = page
+      .locator("wa-dialog[open]")
+      .filter({ has: page.getByRole("heading", { name: "Edit time away" }) });
+    await expect(editAway.getByText("its time counts as work")).toBeVisible();
+    await editAway.getByRole("button", { name: "Delete" }).click();
+    await expect(editAway).toHaveCount(0);
 
     // Edit it: the hand-entered row stays marked.
     await page.getByRole("button", { name: /09:00 – 17:45/ }).click();
@@ -41,7 +58,7 @@ test.describe("history and the day view", () => {
       .filter({ has: page.getByRole("heading", { name: "Edit work" }) });
     await edit.getByLabel("Until").fill("18:00");
     await edit.getByRole("button", { name: "Save" }).click();
-    await expect(edit).toBeHidden();
+    await expect(edit).toHaveCount(0);
     const day = await getDay(page.request, date);
     expect(day.manual).toBe(true);
     expect(day.totals.workedMs).toBe(9 * 3_600_000);

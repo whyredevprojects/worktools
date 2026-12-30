@@ -44,7 +44,7 @@ describe("adding a missed day by hand", () => {
 });
 
 describe("validation", () => {
-  it("refuses overlaps, end-before-start, future times and times outside the day", async () => {
+  it("refuses end-before-start, future times and times outside the day", async () => {
     setNow("2026-12-02T10:00:00Z");
     const client = await signUp();
     await withDay(client);
@@ -56,8 +56,6 @@ describe("validation", () => {
         400,
       );
 
-    const overlap = await add("2026-12-01T11:00:00Z", "2026-12-01T13:00:00Z");
-    expect(overlap.error.message).toBe("That overlaps another stretch of the day.");
     const backwards = await add("2026-12-01T15:00:00Z", "2026-12-01T14:00:00Z");
     expect(backwards.error.message).toBe("The end is before the start.");
     const future = await client.error(
@@ -76,13 +74,6 @@ describe("validation", () => {
       end: at("2026-12-02T00:30:00Z"),
     });
     expect(late.segments).toHaveLength(2);
-    // Absences can't overlap work either.
-    await client.error(
-      "POST",
-      "/api/days/2026-12-01/absences",
-      { start: at("2026-12-01T09:00:00Z"), end: at("2026-12-01T09:30:00Z") },
-      400,
-    );
   });
 });
 
@@ -215,15 +206,7 @@ describe("changing a break", () => {
   }
 
   it("finishes a lunch never clocked back in from, with the work after it", async () => {
-    const { client, segment, lunch } = await forgottenLunch();
-    const refused = await client.error(
-      "PATCH",
-      `/api/days/${D}/segments/${segment.id}`,
-      { end: t("17:00") },
-      400,
-    );
-    expect(refused.error.message).toContain("never ended");
-
+    const { client, lunch } = await forgottenLunch();
     const path = `/api/days/${D}/absences/${lunch.id}`;
     await client.error("PATCH", path, { workedUntil: t("17:00") }, 400);
     await client.error("PATCH", path, { end: t("15:00"), workedUntil: t("14:45") }, 400);
@@ -249,7 +232,7 @@ describe("changing a break", () => {
     await client.error("PATCH", path, { end: t("15:00"), workedUntil: t("18:00") }, 400);
   });
 
-  it("moves the work touching it, keeping punched originals, but never swallows it", async () => {
+  it("moves the work touching it, keeping punched originals, and removes work it covers", async () => {
     const { client, segment, lunch } = await forgottenLunch();
     const path = `/api/days/${D}/absences/${lunch.id}`;
     await client.json("PATCH", path, { end: t("15:00"), workedUntil: t("17:00") });
@@ -266,18 +249,196 @@ describe("changing a break", () => {
       edited: true,
       originalEnd: t("14:30"),
     });
-    const swallowed = await client.error("PATCH", path, { end: t("17:30") }, 400);
-    expect(swallowed.error.message).toContain("cover all of the work");
+    const swallowed = await client.json<WorkDayDto>("PATCH", path, { end: t("17:30") });
+    expect(swallowed.segments.map((s) => [s.start, s.end])).toEqual([[t("08:00"), t("12:00")]]);
   });
 
-  it("leaves work that doesn't touch it alone, and still refuses overlaps", async () => {
+  it("leaves work that doesn't touch it alone until it reaches it", async () => {
     const { client, lunch } = await forgottenLunch();
     const path = `/api/days/${D}/absences/${lunch.id}`;
     await client.json("PATCH", path, { end: t("15:00") });
     await client.json("POST", `/api/days/${D}/segments`, { start: t("15:30"), end: t("17:00") });
     const day = await client.json<WorkDayDto>("PATCH", path, { end: t("15:15") });
     expect(day.segments[1]?.start).toBe(t("15:30"));
-    await client.error("PATCH", path, { end: t("16:00") }, 400);
+    const reached = await client.json<WorkDayDto>("PATCH", path, { end: t("16:00") });
+    expect(reached.segments[1]).toMatchObject({ start: t("16:00"), end: t("17:00") });
+  });
+});
+
+describe("an edit replaces what it overlaps", () => {
+  const D = "2026-12-01";
+  const t = (hm: string) => at(`${D}T${hm}:00Z`);
+  const times = (rows: { start: number; end: number | null }[]) =>
+    [...rows].sort((a, b) => a.start - b.start).map((r) => [r.start, r.end]);
+
+  /** Clocked in 08:00 on the day and still working at `now`. */
+  async function working(now: string) {
+    const client = await signUp();
+    setNow(`${D}T08:00:00Z`);
+    await client.json("POST", "/api/punch", {
+      clientId: newId(),
+      action: "clock_in",
+      at: t("08:00"),
+    });
+    setNow(`${D}T${now}:00Z`);
+    const tags = await client.json<TagDto[]>("GET", "/api/tags");
+    return { client, lunchTag: tags.find((x) => x.builtin === "lunch")?.id };
+  }
+
+  it("splits closed work around time away", async () => {
+    setNow("2026-12-02T10:00:00Z");
+    const client = await signUp();
+    await client.json("POST", `/api/days/${D}/segments`, { start: t("08:00"), end: t("17:00") });
+    const day = await client.json<WorkDayDto>("POST", `/api/days/${D}/absences`, {
+      start: t("14:00"),
+      end: t("14:55"),
+    });
+    expect(times(day.segments)).toEqual([
+      [t("08:00"), t("14:00")],
+      [t("14:55"), t("17:00")],
+    ]);
+    expect(day.totals.workedMs).toBe(8 * H + (5 * H) / 60);
+  });
+
+  it("splits running work, which keeps running", async () => {
+    const { client } = await working("15:00");
+    const day = await client.json<WorkDayDto>("POST", `/api/days/${D}/absences`, {
+      start: t("14:00"),
+      end: t("14:55"),
+    });
+    expect(times(day.segments)).toEqual([
+      [t("08:00"), t("14:00")],
+      [t("14:55"), null],
+    ]);
+    expect(day.totals.state).toBe("working");
+    expect(day.segments[0]).toMatchObject({ edited: true, originalStart: t("08:00") });
+    // The split row is the one a later punch closes.
+    await client.json("POST", "/api/punch", { clientId: newId(), action: "done", at: t("15:00") });
+    const done = await client.json<WorkDayDto>("GET", `/api/days/${D}`);
+    expect(times(done.segments)[1]).toEqual([t("14:55"), t("15:00")]);
+  });
+
+  it("starts a lunch in the past, still running, and takes it back", async () => {
+    const { client, lunchTag } = await working("12:20");
+    const day = await client.json<WorkDayDto>("POST", `/api/days/${D}/absences`, {
+      start: t("12:00"),
+      end: null,
+      tagId: lunchTag,
+    });
+    expect(times(day.segments)).toEqual([[t("08:00"), t("12:00")]]);
+    expect(day.absences[0]).toMatchObject({ kind: "lunch", start: t("12:00"), end: null });
+    expect(day.totals.state).toBe("lunch");
+    expect(day.totals.allowanceMs).toBe(H / 3);
+
+    // Deleting it says you never stopped.
+    const back = await client.json<WorkDayDto>(
+      "DELETE",
+      `/api/days/${D}/absences/${day.absences[0]?.id}`,
+    );
+    expect(times(back.segments)).toEqual([[t("08:00"), null]]);
+    expect(back.totals.state).toBe("working");
+  });
+
+  it("starts a lunch before a break already recorded, replacing it", async () => {
+    const { client, lunchTag } = await working("13:00");
+    await client.json("POST", `/api/days/${D}/absences`, {
+      start: t("12:10"),
+      end: t("12:20"),
+      tagId: lunchTag,
+    });
+    const day = await client.json<WorkDayDto>("POST", `/api/days/${D}/absences`, {
+      start: t("12:00"),
+      end: null,
+      tagId: lunchTag,
+    });
+    expect(times(day.absences)).toEqual([[t("12:00"), null]]);
+    expect(times(day.segments)).toEqual([[t("08:00"), t("12:00")]]);
+    // The replaced lunch gave its allowance back.
+    expect(day.absences[0]?.allowanceId).not.toBeNull();
+  });
+
+  it("only leaves time away running while the day is", async () => {
+    setNow(`${D}T12:00:00Z`);
+    const client = await signUp();
+    await client.error("POST", `/api/days/${D}/absences`, { start: t("11:00"), end: null }, 400);
+    const { client: other } = await working("12:00");
+    setNow("2026-12-02T10:00:00Z");
+    await other.error("POST", `/api/days/${D}/absences`, { start: t("11:00"), end: null }, 400);
+  });
+
+  it("frees the slot of a break left running on an earlier day", async () => {
+    const { client } = await working("12:00");
+    await client.json("POST", "/api/punch", {
+      clientId: newId(),
+      action: "step_out",
+      at: t("12:00"),
+    });
+    const next = "2026-12-02";
+    setNow(`${next}T08:00:00Z`);
+    await client.json("POST", "/api/punch", {
+      clientId: newId(),
+      action: "clock_in",
+      at: at(`${next}T08:00:00Z`),
+    });
+    setNow(`${next}T10:00:00Z`);
+    const day = await client.json<WorkDayDto>("POST", `/api/days/${next}/absences`, {
+      start: at(`${next}T09:30:00Z`),
+      end: null,
+    });
+    expect(day.totals.state).toBe("away");
+    const earlier = await client.json<WorkDayDto>("GET", `/api/days/${D}`);
+    expect(earlier.absences).toHaveLength(0);
+  });
+
+  it("ends a running break in the past and goes on working", async () => {
+    const { client } = await working("12:00");
+    await client.json("POST", "/api/punch", {
+      clientId: newId(),
+      action: "lunch",
+      at: t("12:00"),
+    });
+    setNow(`${D}T13:00:00Z`);
+    const away = await client.json<WorkDayDto>("GET", `/api/days/${D}`);
+    const day = await client.json<WorkDayDto>(
+      "PATCH",
+      `/api/days/${D}/absences/${away.absences[0]?.id}`,
+      { end: t("12:30"), backToWork: true },
+    );
+    expect(times(day.absences)).toEqual([[t("12:00"), t("12:30")]]);
+    expect(times(day.segments)).toEqual([
+      [t("08:00"), t("12:00")],
+      [t("12:30"), null],
+    ]);
+  });
+
+  it("joins the work on both sides of a deleted break", async () => {
+    setNow("2026-12-02T10:00:00Z");
+    const client = await signUp();
+    await client.json("POST", `/api/days/${D}/segments`, { start: t("08:00"), end: t("17:00") });
+    const split = await client.json<WorkDayDto>("POST", `/api/days/${D}/absences`, {
+      start: t("12:00"),
+      end: t("12:30"),
+    });
+    const day = await client.json<WorkDayDto>(
+      "DELETE",
+      `/api/days/${D}/absences/${split.absences[0]?.id}`,
+    );
+    expect(times(day.segments)).toEqual([[t("08:00"), t("17:00")]]);
+  });
+
+  it("lets work replace a break it is stretched over", async () => {
+    setNow("2026-12-02T10:00:00Z");
+    const client = await signUp();
+    await client.json("POST", `/api/days/${D}/segments`, { start: t("08:00"), end: t("12:00") });
+    await client.json("POST", `/api/days/${D}/absences`, { start: t("12:00"), end: t("12:30") });
+    const before = await client.json<WorkDayDto>("GET", `/api/days/${D}`);
+    const day = await client.json<WorkDayDto>(
+      "PATCH",
+      `/api/days/${D}/segments/${before.segments[0]?.id}`,
+      { end: t("13:00") },
+    );
+    expect(day.absences).toHaveLength(0);
+    expect(times(day.segments)).toEqual([[t("08:00"), t("13:00")]]);
   });
 });
 

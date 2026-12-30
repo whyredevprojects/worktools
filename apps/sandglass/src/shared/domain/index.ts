@@ -7,6 +7,7 @@
 export * from "./allowance";
 export * from "./balance";
 export * from "./day";
+export * from "./edit";
 export * from "./format";
 export * from "./override";
 export * from "./payperiod";

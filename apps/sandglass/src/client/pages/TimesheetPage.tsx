@@ -19,7 +19,7 @@ import "@awesome.me/webawesome/dist/components/copy-button/copy-button.js";
 import { isValidDate } from "@workspace/dates";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
-import type { AbsenceDto, SegmentDto, SettingsDto, WorkDayDto } from "../../shared/api";
+import type { SettingsDto, TagDto, WorkDayDto } from "../../shared/api";
 import type { TimesheetDto } from "../../shared/api/timesheet";
 import {
   type ClockFormat,
@@ -49,8 +49,9 @@ import {
   toTsv,
 } from "../../shared/export/timesheet";
 import { LoadError, PageHeader, Segmented, SkeletonCards } from "../components/ui";
-import { AbsenceDialog, SegmentDialog, type TimeFocus } from "../features/timesheet/DayEditors";
+import { AbsenceDialog, SegmentDialog } from "../features/timesheet/DayEditors";
 import { useSetSubmitted, useTimesheet } from "../features/timesheet/queries";
+import { focusFor, type StretchEdit, StretchList } from "../features/timesheet/StretchList";
 import { useClock } from "../hooks/useClock";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { errorMessage } from "../lib/api";
@@ -61,14 +62,9 @@ import { paths } from "../paths";
 import "../styles/timesheet.css";
 
 /** What the timesheet's edit dialog is open on. */
-type Editing =
-  | { date: string; kind: "segment"; row: SegmentDto | null; focus: TimeFocus }
-  | { date: string; kind: "absence"; row: AbsenceDto | null; focus: TimeFocus };
+type Editing = StretchEdit & { date: string };
 
 type OnEdit = (e: Editing) => void;
-
-const focusFor = (row: { end: Instant | null } | null): TimeFocus =>
-  row !== null && row.end === null ? "end" : "start";
 
 export function TimesheetPage() {
   const { periodStart } = useParams();
@@ -363,6 +359,7 @@ function SheetView({
                   future={row.date > today}
                   clock={display.clockFormat}
                   now={now}
+                  tags={tags.data ?? []}
                   onEdit={edit}
                 />
               ))}
@@ -397,6 +394,7 @@ function SheetView({
             open={editing?.kind === "segment"}
             day={editDay}
             segment={editing?.kind === "segment" ? editing.row : null}
+            tags={tags.data ?? []}
             rolloverHour={settings.rolloverHour}
             clock={display.clockFormat}
             focus={editing?.focus ?? "start"}
@@ -428,6 +426,7 @@ function DayRow({
   future,
   clock,
   now,
+  tags,
   onEdit,
 }: {
   row: TimesheetRow;
@@ -436,6 +435,7 @@ function DayRow({
   future: boolean;
   clock: ClockFormat;
   now: Instant;
+  tags: readonly TagDto[];
   onEdit: OnEdit;
 }) {
   const [open, setOpen] = useState(false);
@@ -583,6 +583,7 @@ function DayRow({
               future={future}
               clock={clock}
               now={now}
+              tags={tags}
               onEdit={onEdit}
             />
           </td>
@@ -627,6 +628,7 @@ function RowDetail({
   future,
   clock,
   now,
+  tags,
   onEdit,
 }: {
   row: TimesheetRow;
@@ -634,52 +636,24 @@ function RowDetail({
   future: boolean;
   clock: ClockFormat;
   now: Instant;
+  tags: readonly TagDto[];
   onEdit: OnEdit;
 }) {
-  const rolledOver = day !== undefined && now >= day.window.end;
-  const span = (s: Instant, e: Instant | null) =>
-    e === null && rolledOver
-      ? `${formatClock(s, row.timeZone, clock)}–no end`
-      : `${formatClock(s, row.timeZone, clock)}–${e === null ? "now" : formatClock(e, row.timeZone, clock)} (${formatDurationHm((e ?? now) - s)})`;
-  const items = [
-    ...(day?.segments ?? []).map((s) => ({
-      key: s.id,
-      at: s.start,
-      text: `Work ${span(s.start, s.end)}`,
-      edit: { date: row.date, kind: "segment", row: s, focus: focusFor(s) } satisfies Editing,
-    })),
-    ...(day?.absences ?? []).map((a) => ({
-      key: a.id,
-      at: a.start,
-      text: `Away ${span(a.start, a.end)}${a.note ? ` · ${a.note}` : ""}`,
-      edit: { date: row.date, kind: "absence", row: a, focus: focusFor(a) } satisfies Editing,
-    })),
-  ].sort((a, b) => a.at - b.at);
   const editable = day !== undefined && !future;
   return (
     <div className="wa-stack wa-gap-xs">
       <p className="wa-heading-s">{longDate(row.date)}</p>
-      {items.length === 0 ? (
-        <p className="sg-quiet">Nothing punched.</p>
+      {day ? (
+        <StretchList
+          day={day}
+          now={now}
+          tags={tags}
+          clock={clock}
+          editable={editable}
+          onEdit={(e) => onEdit({ ...e, date: row.date })}
+        />
       ) : (
-        <ul className="wa-stack wa-gap-3xs wa-list-plain">
-          {items.map((i) => (
-            <li key={i.key}>
-              {editable ? (
-                <button
-                  type="button"
-                  className="sg-timesheet-row-button sg-timesheet-detail-item"
-                  onClick={() => onEdit(i.edit)}
-                >
-                  <span>{i.text}</span>
-                  <wa-icon name="pen" label="Change"></wa-icon>
-                </button>
-              ) : (
-                i.text
-              )}
-            </li>
-          ))}
-        </ul>
+        <p className="sg-quiet">Nothing punched.</p>
       )}
       <p className="wa-caption-m sg-quiet">
         Credited {formatDurationHm(row.creditedMs)} of {formatDurationHm(row.targetMs)}
@@ -688,28 +662,6 @@ function RowDetail({
           : ""}
       </p>
       <div className="wa-cluster wa-gap-s sg-timesheet-noprint">
-        {editable ? (
-          <>
-            <wa-button
-              size="s"
-              appearance="outlined"
-              variant="neutral"
-              onClick={() => onEdit({ date: row.date, kind: "segment", row: null, focus: "start" })}
-            >
-              <wa-icon slot="start" name="plus"></wa-icon>
-              Add work
-            </wa-button>
-            <wa-button
-              size="s"
-              appearance="outlined"
-              variant="neutral"
-              onClick={() => onEdit({ date: row.date, kind: "absence", row: null, focus: "start" })}
-            >
-              <wa-icon slot="start" name="plus"></wa-icon>
-              Add time away
-            </wa-button>
-          </>
-        ) : null}
         <Link to={paths.day(row.date)}>Open the day</Link>
       </div>
     </div>
