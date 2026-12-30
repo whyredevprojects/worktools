@@ -14,10 +14,11 @@ export const editSegmentSchema = z
   .strict()
   .refine((v) => v.start !== undefined || v.end !== undefined, "Nothing to change");
 
+/** `end` null: still away now (only while clocked in or already away). */
 export const addAbsenceSchema = z
   .object({
     start: instant,
-    end: instant,
+    end: instant.nullable(),
     tagId: entityId.nullable().optional(),
     note: note.nullable().optional(),
   })
@@ -26,13 +27,14 @@ export const addAbsenceSchema = z
 /**
  * Changing time away. `workedUntil` finishes a break that was never clocked
  * back in from: with `end` (when you came back) it also adds the work from
- * there until you left.
+ * there until you left. `backToWork` says you are still working since `end`.
  */
 export const editAbsenceSchema = z
   .object({
     start: instant.optional(),
     end: instant.optional(),
     workedUntil: instant.optional(),
+    backToWork: z.literal(true).optional(),
     tagId: entityId.nullable().optional(),
     note: note.nullable().optional(),
   })
@@ -41,6 +43,10 @@ export const editAbsenceSchema = z
   .refine((v) => v.workedUntil === undefined || v.end !== undefined, {
     path: ["workedUntil"],
     message: "Say when you came back too",
+  })
+  .refine((v) => !v.backToWork || (v.end !== undefined && v.workedUntil === undefined), {
+    path: ["backToWork"],
+    message: "Say when you came back, and not when you left",
   });
 
 /**

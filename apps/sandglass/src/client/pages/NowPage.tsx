@@ -51,6 +51,8 @@ import { chipTags, TagNoteFields, type TagNoteValue, TagSheet } from "../feature
 import { Timeline } from "../features/now/Timeline";
 import { showUndoToast } from "../features/now/undoToast";
 import { useTagUsage } from "../features/stats/queries";
+import { AbsenceDialog, SegmentDialog } from "../features/timesheet/DayEditors";
+import { type StretchEdit, StretchList } from "../features/timesheet/StretchList";
 import { useClock } from "../hooks/useClock";
 import { useOnline } from "../hooks/useOnline";
 import { usePageTitle } from "../hooks/usePageTitle";
@@ -170,6 +172,10 @@ function NowScreen({ server, tags }: { server: NowDto; tags: readonly TagDto[] }
   /* ── Sheets and dialogs ───────────────────────────────────────────── */
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [earlierOpen, setEarlierOpen] = useState(false);
+  const [editing, setEditing] = useState<(StretchEdit & { tagId?: string | null }) | null>(null);
+  // Only the dialog that is showing may close itself (one may open the other).
+  const closeEdit = (kind: StretchEdit["kind"]) => () =>
+    setEditing((e) => (e?.kind === kind ? null : e));
 
   /* ── Live region: speak state changes only ────────────────────────── */
   const [announcement, setAnnouncement] = useState("");
@@ -317,6 +323,9 @@ function NowScreen({ server, tags }: { server: NowDto; tags: readonly TagDto[] }
       ? expectedStartAt(settings.schedule, todayDto.date, todayDto.timeZone, settings.rolloverHour)
       : null;
   const openSeg = todayDto.segments.find((s) => s.end === null) ?? null;
+  const openAbsence = todayDto.absences.find((a) => a.end === null) ?? null;
+  // Edits go straight to the server, so queued punches have to land first.
+  const editable = outbox.queue.length === 0;
   const lunchAvailable = view.lunch.applies && lunchAvailableOn(todayDto);
   const actions = actionsFor(today, lunchAvailable);
   const sheetTags = chipTags(tags, false, uses);
@@ -403,6 +412,37 @@ function NowScreen({ server, tags }: { server: NowDto; tags: readonly TagDto[] }
             </wa-button>
           </div>
         ) : null}
+        {actions.stepOut ? (
+          <wa-button
+            appearance="plain"
+            variant="neutral"
+            size="s"
+            disabled={!editable}
+            onClick={() =>
+              setEditing({
+                kind: "absence",
+                row: null,
+                focus: "start",
+                tagId: lunchAvailable ? view.lunch.tagId : null,
+              })
+            }
+          >
+            <wa-icon slot="start" name="clock-rotate-left"></wa-icon>
+            {lunchAvailable ? "Lunch or break started earlier" : "Break started earlier"}
+          </wa-button>
+        ) : null}
+        {actions.primary === "back" && openAbsence ? (
+          <wa-button
+            appearance="plain"
+            variant="neutral"
+            size="s"
+            disabled={!editable}
+            onClick={() => setEditing({ kind: "absence", row: openAbsence, focus: "end" })}
+          >
+            <wa-icon slot="start" name="clock-rotate-left"></wa-icon>
+            Came back earlier
+          </wa-button>
+        ) : null}
         {actions.quietBack ? (
           <wa-button appearance="outlined" variant="neutral" onClick={() => punch("clock_in")}>
             <wa-icon slot="start" name="play"></wa-icon>
@@ -416,6 +456,20 @@ function NowScreen({ server, tags }: { server: NowDto; tags: readonly TagDto[] }
       ) : null}
 
       <Timeline day={todayDto} now={now} tags={tags} settings={settings} />
+
+      <section className="wa-stack wa-gap-s" aria-labelledby="sg-now-schedule">
+        <h2 id="sg-now-schedule" className="wa-heading-s">
+          Today's schedule
+        </h2>
+        <StretchList
+          day={todayDto}
+          now={now}
+          tags={tags}
+          clock={settings.display.clockFormat}
+          editable={editable}
+          onEdit={setEditing}
+        />
+      </section>
 
       {outbox.queue.length > 0 ? (
         <p className="sg-now-sync wa-caption-m sg-quiet" role="status">
@@ -442,6 +496,29 @@ function NowScreen({ server, tags }: { server: NowDto; tags: readonly TagDto[] }
           onSave={(value) => saveSheet(sheet, value)}
         />
       ) : null}
+
+      <SegmentDialog
+        open={editing?.kind === "segment"}
+        day={todayDto}
+        segment={editing?.kind === "segment" ? editing.row : null}
+        tags={tags}
+        rolloverHour={settings.rolloverHour}
+        clock={settings.display.clockFormat}
+        focus={editing?.focus ?? "start"}
+        onClose={closeEdit("segment")}
+        onFinishBreak={(row) => setEditing({ kind: "absence", row, focus: "end" })}
+      />
+      <AbsenceDialog
+        open={editing?.kind === "absence"}
+        day={todayDto}
+        absence={editing?.kind === "absence" ? editing.row : null}
+        tags={tags}
+        rolloverHour={settings.rolloverHour}
+        clock={settings.display.clockFormat}
+        focus={editing?.focus ?? "start"}
+        initialTagId={editing?.tagId ?? null}
+        onClose={closeEdit("absence")}
+      />
 
       <StartedEarlierDialog
         open={earlierOpen}
