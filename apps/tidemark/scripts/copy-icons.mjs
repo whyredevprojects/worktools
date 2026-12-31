@@ -22,6 +22,9 @@ const ICONS = {
     "trash-can",
     "life-ring",
     "pen-to-square",
+    // Inside Web Awesome's own components (see src/client/wa-setup.ts).
+    "circle-xmark",
+    "eye-slash",
   ],
   solid: [
     "calendar-week",
@@ -44,6 +47,9 @@ const ICONS = {
     "download",
     "circle-info",
     "forward",
+    // Inside Web Awesome's own components, with check, xmark and the chevrons above.
+    "chevron-down",
+    "minus",
   ],
 };
 

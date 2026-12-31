@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { compartments, expect, signIn, test, USER } from "./helpers";
 
 const TOOLS = [
@@ -77,6 +78,35 @@ test.describe("home, signed out", () => {
 });
 
 test.describe("home, signed in", () => {
+  test("the account menu ticks the chosen appearance under the production CSP", async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    // The dev server leaves the CSP out, so apply public/_headers' connect-src
+    // here (plus Vite's own websocket): it decides which icons can load.
+    const headers = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
+    const connectSrc = /connect-src [^;]+/.exec(headers)?.[0];
+    if (!connectSrc) throw new Error("no connect-src in public/_headers");
+    await signIn(page, baseURL ?? "");
+    // Chromium counts a page fulfilled by a route as non-local, and would
+    // block its websocket to the dev server on localhost.
+    await context.grantPermissions(["local-network-access"]);
+    await page.route(`${baseURL}/`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        headers: { ...response.headers(), "content-security-policy": `${connectSrc} ws:` },
+      });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: /Account menu/ }).click();
+    const chosen = page.getByRole("menuitemcheckbox", { name: "System" });
+    await expect(chosen).toBeChecked();
+    // The path, not the svg: a <wa-icon> that hasn't loaded holds an empty svg.
+    await expect(chosen.locator("wa-icon#check svg path")).toBeVisible();
+  });
+
   test("shows your drawer with the account menu, and signs out", async ({
     page,
     context,
