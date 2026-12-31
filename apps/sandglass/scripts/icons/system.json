@@ -1,0 +1,4 @@
+{
+  "regular": ["circle-xmark", "copy", "eye", "eye-slash"],
+  "solid": ["check", "chevron-down", "chevron-left", "chevron-right", "minus", "user", "xmark"]
+}

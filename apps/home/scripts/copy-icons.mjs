@@ -14,6 +14,7 @@ const icons = {
     "arrow-left",
     "arrow-right",
     "box",
+    "check", // the account menu's tick, drawn by Web Awesome (src/client/wa-setup.ts)
     "chevron-down",
     "circle-half-stroke",
     "key",

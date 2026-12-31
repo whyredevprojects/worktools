@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { WorkDayDto } from "../src/shared/api/common";
 import type { NowDto } from "../src/shared/api/now";
 import { formatClock } from "../src/shared/domain";
@@ -31,6 +32,36 @@ test.describe("now", () => {
     await page.getByRole("button", { name: "Undo" }).last().click();
     await expect(page.getByRole("button", { name: "Clock in" })).toBeVisible();
     await expect.poll(async () => (await today(page)).segments.length).toBe(0);
+  });
+
+  test("the Undo toast shows its X under the production CSP, and the X closes it", async ({
+    page,
+  }) => {
+    // Vite doesn't send public/_headers, so apply its connect-src here (plus
+    // the dev server's own websocket): it decides which icons can load.
+    const headers = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
+    const connectSrc = /connect-src [^;]+/.exec(headers)?.[0];
+    if (!connectSrc) throw new Error("no connect-src in public/_headers");
+    await createUser(page, { settings: EVERY_DAY });
+    await page.route("**/now", async (route) => {
+      if (route.request().resourceType() !== "document") return route.fallback();
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        headers: { ...response.headers(), "content-security-policy": `${connectSrc} ws:` },
+      });
+    });
+    await page.goto("/now");
+    await page.getByRole("button", { name: "Clock in" }).click();
+
+    const toast = page.locator("wa-toast-item").filter({ hasText: "Clocked in at" });
+    const close = toast.getByRole("button", { name: "Close" });
+    // The path, not the svg: a <wa-icon> that hasn't loaded holds an empty svg.
+    await expect(close.locator("wa-icon svg path")).toBeVisible();
+    await close.click();
+    await expect(toast).toHaveCount(0);
+    // Closing keeps the punch; only Undo takes it back.
+    await expect.poll(async () => (await today(page)).segments.length).toBe(1);
   });
 
   test("step out opens the tag sheet after the clock stops; back and done", async ({ page }) => {

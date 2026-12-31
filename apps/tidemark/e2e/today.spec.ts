@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import type { TodayDto } from "../src/shared/api";
 import type { PeriodType } from "../src/shared/domain";
@@ -152,6 +153,37 @@ test("a skip that fails to save keeps the card", async ({ page }) => {
   ).toBeVisible();
   await expect(reviewWeek).toBeVisible();
   await expect(page.locator(".tm-done-line", { hasText: "Skipped" })).toHaveCount(0);
+});
+
+test("a toast shows its X under the production CSP, and the X closes it", async ({ page }) => {
+  // Vite doesn't send public/_headers, so apply its connect-src here (plus
+  // the dev server's own websocket): it decides which icons can load.
+  const headers = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
+  const connectSrc = /connect-src [^;]+/.exec(headers)?.[0];
+  if (!connectSrc) throw new Error("no connect-src in public/_headers");
+  await createUser(page);
+  await page.route("**/today", async (route) => {
+    if (route.request().resourceType() !== "document") return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "content-security-policy": `${connectSrc} ws:` },
+    });
+  });
+  await page.route("**/api/reviews/*/*/skip", (route) =>
+    route.fulfill({ status: 503, contentType: "application/json", body: "{}" }),
+  );
+  await page.goto("/today");
+  await card(page, "Review the week")
+    .getByRole("button", { name: /^Skip the review of / })
+    .click();
+
+  const toast = page.locator("wa-toast-item", { hasText: "Couldn't skip that just now." });
+  const close = toast.getByRole("button", { name: "Close" });
+  // The path, not the svg: a <wa-icon> that hasn't loaded holds an empty svg.
+  await expect(close.locator("wa-icon svg path")).toBeVisible();
+  await close.click();
+  await expect(toast).toHaveCount(0);
 });
 
 /* ── Optional reflections ─────────────────────────────────────────────── */
