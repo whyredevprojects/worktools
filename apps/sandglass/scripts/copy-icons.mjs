@@ -2,8 +2,9 @@
 // <wa-icon> loads them from our own origin (CSP: connect-src 'self').
 //
 // The icon lists live in scripts/icons/*.json, one file per owner (shell =
-// foundation, plus now, timesheet, stats, settings), so feature slices add
-// icons without editing a shared list. Run after adding one:
+// foundation, system = the icons inside Web Awesome's own components, plus
+// now, timesheet, stats, settings), so feature slices add icons without
+// editing a shared list. Run after adding one:
 //   pnpm run icons
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
